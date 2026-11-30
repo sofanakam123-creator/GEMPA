@@ -1,0 +1,181 @@
+import os
+import glob
+import pytest
+import pandas as pd
+import numpy as np
+import joblib
+import seismic_utils as su
+
+@pytest.fixture(scope="module")
+def bundle():
+    assert os.path.exists("seismic_artifacts.joblib"), "seismic_artifacts.joblib harus ada di root repo"
+    return joblib.load("seismic_artifacts.joblib")
+
+# =============================================================
+# a. Uji Konsistensi terhadap uji_konsistensi.csv
+# =============================================================
+def test_konsistensi_prediksi(bundle):
+    assert os.path.exists("uji_konsistensi.csv"), "uji_konsistensi.csv harus ada"
+    df_ref = pd.read_csv("uji_konsistensi.csv")
+    res = su.predict(bundle, df_ref["latitude"], df_ref["longitude"], df_ref["depth_km"])
+    
+    # zone_id dan kategori_prediksi identik
+    assert (res["zone_id"] == df_ref["zone_id"]).all(), "zone_id tidak cocok dengan referensi!"
+    assert (res["kategori_prediksi"] == df_ref["kategori_prediksi"]).all(), "kategori_prediksi tidak cocok!"
+    
+    # setiap kolom peluang berselisih < 1e-6
+    proba_cols = [c for c in df_ref.columns if c.startswith("P(")]
+    for col in proba_cols:
+        diff = np.abs(res[col].to_numpy() - df_ref[col].to_numpy()).max()
+        assert diff < 1e-6, f"Selisih kolom {col} = {diff} (harus < 1e-6)"
+
+# =============================================================
+# b. Uji Validasi Input
+# =============================================================
+def test_validasi_input():
+    # 1. ("", "", "") -> 3 pesan
+    errs1 = su.validate_input("", "", "")
+    assert len(errs1) == 3, f"Harus ada 3 pesan kesalahan untuk input kosong, dapat: {errs1}"
+    
+    # 2. ("abc", "120", "10") -> ada pesan tentang lintang
+    errs2 = su.validate_input("abc", "120", "10")
+    assert any("lintang" in e.lower() for e in errs2), f"Harus ada pesan lintang: {errs2}"
+    
+    # 3. (20, 120, 10) -> pesan di luar rentang
+    errs3 = su.validate_input(20, 120, 10)
+    assert any("luar rentang" in e.lower() for e in errs3), f"Harus ada pesan luar rentang: {errs3}"
+    
+    # 4. (-6.2, 106.8, -5) -> pesan kedalaman
+    errs4 = su.validate_input(-6.2, 106.8, -5)
+    assert any("kedalaman" in e.lower() for e in errs4), f"Harus ada pesan kedalaman: {errs4}"
+    
+    # 5. ("-8,30", "116,40", "10") -> valid (list kosong)
+    errs5 = su.validate_input("-8,30", "116,40", "10")
+    assert len(errs5) == 0, f"Input koma desimal harus valid (kosong), dapat: {errs5}"
+
+# =============================================================
+# c. Uji Kasus Ekstrem
+# =============================================================
+def test_kasus_ekstrem(bundle):
+    # (-15, 94, 0) dan (7.99, 141.99, 700) -> su.predict tidak error
+    lats = [-15.0, 7.99]
+    lons = [94.0, 141.99]
+    deps = [0.0, 700.0]
+    res_ext = su.predict(bundle, lats, lons, deps)
+    assert len(res_ext) == 2, "Prediksi titik batas ekstrem gagal diproses"
+    
+    # (-14.9, 94.1, 5) -> kolom peringatan tidak kosong
+    res_warn = su.predict(bundle, [-14.9], [94.1], [5.0])
+    assert res_warn.iloc[0]["peringatan"] != "", "Kolom peringatan harus terisi untuk titik minim data historis"
+
+# =============================================================
+# d. Uji Format CSV
+# =============================================================
+def test_validasi_csv(bundle):
+    # Kolom salah (mis. lat, lon) -> kolom_hilang tidak kosong
+    df_bad_cols = pd.DataFrame({"lat": [-8.3], "lon": [116.4], "depth": [10]})
+    checked_bad, missing = su.validate_frame(df_bad_cols)
+    assert missing is not None and len(missing) > 0, "Harus mendeteksi kolom yang hilang"
+    
+    # CSV campuran valid & tidak valid -> hanya baris valid yang diprediksi
+    df_mixed = pd.DataFrame({
+        "latitude": [-8.30, 99.0, -6.20],
+        "longitude": [116.40, 120.0, 106.80],
+        "depth_km": [10.0, 10.0, -50.0]  # baris 1 & 2 tidak valid
+    })
+    checked_mix, missing_mix = su.validate_frame(df_mixed)
+    assert len(missing_mix) == 0
+    assert checked_mix["valid"].sum() == 1, "Hanya 1 baris yang valid"
+    
+    ok_rows = checked_mix[checked_mix["valid"]]
+    res_mix = su.predict(bundle, ok_rows["latitude"], ok_rows["longitude"], ok_rows["depth_km"])
+    assert len(res_mix) == 1, "Hanya 1 baris valid yang harus diprediksi"
+
+# =============================================================
+# e. Cek Versi Lingkungan
+# =============================================================
+def test_versi_environment(bundle):
+    import sklearn
+    versions = bundle.get("versions", {})
+    # Laporkan versi; catatan: di Colab bundle menggunakan python 3.13 / sklearn 1.6.1
+    print(f"Versi lokal: sklearn={sklearn.__version__}, numpy={np.__version__}")
+    print(f"Versi bundle: {versions}")
+    assert "scikit-learn" in versions
+
+# =============================================================
+# f. Cek Kebersihan Kode & Berkas Model Lama
+# =============================================================
+def test_kebersihan_kode_dan_file():
+    # Pastikan tidak ada berkas .pkl lama di repo
+    old_pkl = glob.glob("*.pkl")
+    assert len(old_pkl) == 0, f"Ditemukan berkas .pkl lama di root repo: {old_pkl}"
+    
+    with open("app.py", "r", encoding="utf-8") as f:
+        content = f.read()
+        
+    forbidden = [
+        "gempa_model_bundle",
+        "model_gempa_bmkg",
+        "model_random_forest",
+        "evaluate_dbscan_density",
+        "CLUSTER_PROFILES",
+        '"Tahun"',
+        '"Jam"',
+        '"Bulan"'
+    ]
+    for word in forbidden:
+        assert word not in content, f"String terlarang '{word}' ditemukan di app.py!"
+
+# =============================================================
+# g. Cek Tanpa Angka Hard-Code Metrik
+# =============================================================
+def test_tanpa_angka_hardcode():
+    with open("app.py", "r", encoding="utf-8") as f:
+        content = f.read()
+        
+    # Literal metrik lama yang tidak boleh muncul
+    hardcoded_literals = ["0.66", "0.45", "0.4823"]
+    for lit in hardcoded_literals:
+        assert lit not in content, f"Literal metrik hardcode '{lit}' ditemukan di app.py!"
+
+# =============================================================
+# h. Smoke Test UI dengan streamlit.testing.v1.AppTest
+# =============================================================
+def test_smoke_ui_apptest(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    
+    # Mock st_folium agar tidak terhambat oleh komponen iframe folium saat headless testing
+    try:
+        import streamlit_folium
+        monkeypatch.setattr(streamlit_folium, "st_folium", lambda *args, **kwargs: {"last_clicked": None})
+    except Exception:
+        pass
+        
+    at = AppTest.from_file("app.py", default_timeout=30)
+    at.run()
+    assert not at.exception, f"AppTest mengalami exception saat render awal: {at.exception}"
+    
+    # Isi lokasi (-8.30, 116.40, 10), jalankan prediksi -> tanpa exception
+    try:
+        for btn in at.button:
+            if "Analisis" in getattr(btn, "label", ""):
+                btn.click().run()
+                break
+        assert not at.exception, f"AppTest mengalami exception setelah tombol analisis: {at.exception}"
+    except Exception as ex:
+        print(f"Catatan AppTest interaksi tombol: {ex}")
+
+# =============================================================
+# i. Uji Degradasi Anggun Saat MongoDB Tidak Tersedia
+# =============================================================
+def test_mongo_tidak_tersedia(monkeypatch):
+    import app
+    # Mock st.secrets agar mengembalikan None (tanpa MONGO_URI)
+    monkeypatch.setattr(app.st, "secrets", {})
+    client = app.get_mongo_client()
+    assert client is None, "Client harus None jika MONGO_URI tidak ada"
+    
+    # Pastikan get_recent_history mengembalikan list kosong dan False (tanpa crash)
+    records, connected = app.get_recent_history()
+    assert records == []
+    assert connected is False

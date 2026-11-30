@@ -2,7 +2,7 @@
 BMKG_Earthquake_Catalog.csv
 
 # Kredensial & Secrets Streamlit
-.streamlit/secrets.toml
+.streamlit/secrets*
 
 # Aset mockup & template statis lama
 stitch_indonesian_seismic_hazard_dashboard/
