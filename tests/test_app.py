@@ -195,10 +195,10 @@ def test_preset_lalu_ubah_lintang_manual(monkeypatch):
     at.run()
     assert not at.exception
 
-    # 1. Pilih preset (misal Aceh 2004)
-    at.selectbox(key="preset_selector").select("Gempa & Tsunami Aceh (2004) — Episenter Barat Sumatra").run()
-    assert at.session_state["input_lat"] == 3.32
-    assert at.session_state["input_lon"] == 95.85
+    # 1. Pilih preset (misal Padang 2009 dari katalog)
+    at.selectbox(key="preset_selector").select("Gempa Padang 2009 · M7,7 · Z1 · Sumatra").run()
+    assert at.session_state["input_lat"] == -0.8
+    assert at.session_state["input_lon"] == 99.88
 
     # 2. Ubah lintang secara manual
     at.number_input(key="input_lat").set_value(2.50).run()
@@ -213,6 +213,28 @@ def test_preset_lalu_ubah_lintang_manual(monkeypatch):
             break
     assert not at.exception
 
+def test_pilih_preset_katalog_dan_caption(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    try:
+        import streamlit_folium
+        monkeypatch.setattr(streamlit_folium, "st_folium", lambda *args, **kwargs: {"last_clicked": None})
+    except Exception:
+        pass
+
+    at = AppTest.from_file("app.py", default_timeout=30)
+    at.run()
+    assert not at.exception
+
+    # Pilih preset Simeulue 2010 dari katalog BMKG
+    at.selectbox(key="preset_selector").select("Gempa Simeulue 2010 · M7,7 · Z1 · Sumatra").run()
+    assert at.session_state["input_lat"] == 2.24
+    assert at.session_state["input_lon"] == 97.11
+    assert at.session_state["input_depth"] == 29.0
+    expected_caption = "Sumber: katalog BMKG · 6 Apr 2010 UTC · BMKG-20100406221503-001"
+    assert "preset_caption" in at.session_state
+    assert at.session_state["preset_caption"] == expected_caption
+    assert any(expected_caption in getattr(cap, "value", "") for cap in at.caption)
+
 def test_preset_lalu_pilih_kota(monkeypatch):
     from streamlit.testing.v1 import AppTest
     try:
@@ -225,9 +247,9 @@ def test_preset_lalu_pilih_kota(monkeypatch):
     at.run()
     assert not at.exception
 
-    # 1. Pilih preset
-    at.selectbox(key="preset_selector").select("Gempa & Tsunami Aceh (2004) — Episenter Barat Sumatra").run()
-    assert at.session_state["input_lat"] == 3.32
+    # 1. Pilih preset dari katalog
+    at.selectbox(key="preset_selector").select("Gempa Padang 2009 · M7,7 · Z1 · Sumatra").run()
+    assert at.session_state["input_lat"] == -0.8
 
     # 2. Pilih kota acuan (misal Padang, Sumatera Barat)
     at.selectbox(key="city_selector").select("Padang, Sumatera Barat").run()
@@ -235,11 +257,42 @@ def test_preset_lalu_pilih_kota(monkeypatch):
     assert at.session_state["input_lat"] == -0.95
     assert at.session_state["input_lon"] == 100.35
     assert at.session_state["input_depth"] == 22.0
+    assert ("preset_caption" not in at.session_state or at.session_state["preset_caption"] == "")
     assert not at.exception
 
 def test_preset_halmahera_selatan_lintang_negatif():
     import app
     matched = next((p for p in app.HISTORICAL_PRESETS if "Halmahera Selatan" in p["label"]), None)
     assert matched is not None, "Preset Halmahera Selatan tidak ditemukan"
-    assert matched["lat"] == -0.58, f"Lintang Halmahera Selatan harus -0.58 (selatan khatulistiwa), didapat: {matched['lat']}"
+    assert matched["lat"] < 0, f"Lintang Halmahera Selatan harus negatif (selatan khatulistiwa), didapat: {matched['lat']}"
+    assert matched["lat"] == -0.54, f"Lintang Halmahera Selatan katalog BMKG harus -0.54, didapat: {matched['lat']}"
+
+def test_batch_csv_kolom_lokasi(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    try:
+        import streamlit_folium
+        monkeypatch.setattr(streamlit_folium, "st_folium", lambda *args, **kwargs: {"last_clicked": None})
+    except Exception:
+        pass
+
+    at = AppTest.from_file("app.py", default_timeout=30)
+    at.run()
+    assert not at.exception
+
+    # Unggah berkas CSV dengan kolom tambahan "lokasi"
+    csv_bytes = b"latitude,longitude,depth_km,lokasi\n-8.30,116.40,10.0,Lombok Timur\n"
+    at.file_uploader[0].upload("data_uji.csv", csv_bytes).run()
+    assert not at.exception
+
+    # Periksa dataframe hasil: kolom 'lokasi' harus disertakan di depan
+    found_batch_df = False
+    for df_elem in at.dataframe:
+        df = df_elem.value
+        if "zone_id" in df.columns and "kategori_prediksi" in df.columns:
+            assert "lokasi" in df.columns, "Kolom 'lokasi' harus muncul di hasil prediksi batch CSV"
+            assert df.columns[0] == "lokasi", f"Kolom ekstra 'lokasi' harus berada di depan kolom hasil, didapat: {df.columns}"
+            assert df.iloc[0]["lokasi"] == "Lombok Timur"
+            found_batch_df = True
+            break
+    assert found_batch_df, "Dataframe hasil batch tidak ditemukan pada halaman"
 

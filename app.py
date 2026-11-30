@@ -16,6 +16,7 @@ from streamlit_folium import st_folium
 import requests
 import altair as alt
 import seismic_utils as su
+from preset_gempa_katalog import HISTORICAL_PRESETS
 
 # -------------------------------------------------------------
 # 1. KONFIGURASI HALAMAN & TEMA STREAMLIT
@@ -224,22 +225,8 @@ INDONESIA_CITIES = [
     {"name": "Merauke, Papua Selatan", "lat": -8.49, "lon": 140.40, "depth": 15.0}
 ]
 
-# Preset Gempa Historis Terkenal (HANYA koordinat & kedalaman, bebas leakage)
-HISTORICAL_PRESETS = [
-    {"label": "Pilih Preset Gempa Historis...", "lat": -8.30, "lon": 116.40, "depth": 10.0},
-    {"label": "Gempa & Tsunami Aceh (2004) — Episenter Barat Sumatra", "lat": 3.32, "lon": 95.85, "depth": 30.0},
-    {"label": "Gempa Nias–Simeulue (2005) — Subduksi Sumatra", "lat": 2.07, "lon": 97.01, "depth": 30.0},
-    {"label": "Gempa Padang (2009) — Zona Benioff Menengah", "lat": -0.79, "lon": 99.72, "depth": 71.0},
-    {"label": "Gempa Yogyakarta / Bantul (2006) — Sesar Opak", "lat": -7.96, "lon": 110.446, "depth": 10.0},
-    {"label": "Gempa Cianjur (2022) — Kerak Sangat Dangkal Sesar Cugenang", "lat": -6.84, "lon": 107.05, "depth": 11.0},
-    {"label": "Gempa Lombok (2018) — Flores Back-Arc Thrust", "lat": -8.37, "lon": 116.48, "depth": 15.0},
-    {"label": "Gempa Palu–Donggala (2018) — Sesar Palu-Koro", "lat": -0.18, "lon": 119.85, "depth": 10.0},
-    {"label": "Gempa Mamuju–Majene (2021) — Sesar Naik Mamuju", "lat": -2.98, "lon": 118.90, "depth": 18.0},
-    {"label": "Gempa Ambon (2019) — Sesar Aktif Dangkal", "lat": -3.61, "lon": 128.36, "depth": 10.0},
-    {"label": "Gempa Halmahera Selatan (2019) — Zona Maluku Utara", "lat": -0.58, "lon": 128.02, "depth": 10.0},
-    {"label": "Gempa Laut Banda Dalam (2020) — Zona Subduksi Dalam (>400 km)", "lat": -6.52, "lon": 129.85, "depth": 420.0},
-    {"label": "Gempa Jayapura (2023) — Sesar Naik Dangkal", "lat": -2.53, "lon": 140.68, "depth": 10.0}
-]
+# Preset Gempa Historis diimpor dari katalog BMKG (preset_gempa_katalog.py)
+# HISTORICAL_PRESETS sudah diimpor di atas via: from preset_gempa_katalog import HISTORICAL_PRESETS
 
 def haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     r = 6371.0
@@ -393,6 +380,7 @@ with tab1:
         st.session_state["input_lat"] = float(p_click[0])
         st.session_state["input_lon"] = float(p_click[1])
         st.session_state["last_applied_click"] = p_click
+        st.session_state["preset_caption"] = ""
 
     # 3. Callback on_change agar preset & kota hanya mengisi koordinat SEKALI saat pilihan berganti
     def on_preset_change():
@@ -404,6 +392,15 @@ with tab1:
                 st.session_state["input_lon"] = float(matched["lon"])
                 st.session_state["input_depth"] = float(matched["depth"])
                 st.session_state["last_applied_click"] = None
+                # Simpan caption BMKG untuk ditampilkan
+                tgl = matched.get("tanggal_utc", "")
+                eid = matched.get("event_id", "")
+                if tgl or eid:
+                    st.session_state["preset_caption"] = f"Sumber: katalog BMKG · {tgl} UTC · {eid}"
+                else:
+                    st.session_state["preset_caption"] = ""
+        else:
+            st.session_state["preset_caption"] = ""
 
     def on_city_change():
         sel = st.session_state.get("city_selector")
@@ -414,6 +411,7 @@ with tab1:
                 st.session_state["input_lon"] = float(matched_c["lon"])
                 st.session_state["input_depth"] = float(matched_c["depth"])
                 st.session_state["last_applied_click"] = None
+                st.session_state["preset_caption"] = ""
 
     with col_inp:
         st.subheader("📍 Parameter Lokasi & Hiposenter")
@@ -425,8 +423,11 @@ with tab1:
             options=preset_names,
             key="preset_selector",
             on_change=on_preset_change,
-            help="Pilih contoh gempa nyata untuk mengisi lintang, bujur, dan kedalaman secara otomatis."
+            help="Gempa yang tercatat di katalog BMKG 1998–2024 (data model)"
         )
+        # Caption sumber BMKG (muncul jika preset dipilih dari katalog)
+        if st.session_state.get("preset_caption"):
+            st.caption(st.session_state["preset_caption"])
 
         # Selectbox Kota Acuan
         city_names = ["-- Pilih Kota Acuan Seismik --"] + [c["name"] for c in INDONESIA_CITIES]
@@ -667,8 +668,16 @@ with tab2:
                     st.dataframe(checked_df)
             else:
                 ok_rows = checked_df[checked_df["valid"]].copy()
+                ok_idx = ok_rows.index  # indeks baris valid di checked_df (cocok dengan df_upload)
                 with st.spinner(f"Memproses {len(ok_rows)} baris data valid..."):
                     res_batch = su.predict(art, ok_rows["latitude"], ok_rows["longitude"], ok_rows["depth_km"])
+
+                # Sertakan kolom ekstra dari CSV unggahan (mis. "lokasi") di depan kolom hasil
+                req_cols_lower = {c.lower() for c in su.REQUIRED_COLUMNS}
+                extra_cols = [c for c in df_upload.columns if c.lower() not in req_cols_lower]
+                if extra_cols:
+                    extra_df = df_upload.iloc[ok_idx][extra_cols].reset_index(drop=True)
+                    res_batch = pd.concat([extra_df, res_batch.reset_index(drop=True)], axis=1)
                     
                 st.success(f"✅ Berhasil memproses **{len(res_batch)} baris** data valid.")
                 st.dataframe(res_batch, use_container_width=True, hide_index=True)
