@@ -14,6 +14,7 @@ import streamlit as st
 import folium
 from streamlit_folium import st_folium
 import requests
+import altair as alt
 import seismic_utils as su
 
 # -------------------------------------------------------------
@@ -109,6 +110,34 @@ st.markdown("""
     .stTabs [aria-selected="true"] {
         background-color: #0F172A !important;
         color: #FFFFFF !important;
+    }
+    
+    /* Mencegah nama zona dan kategori terpotong di st.metric */
+    [data-testid="stMetricValue"] {
+        white-space: normal !important;
+        word-break: break-word !important;
+        overflow-wrap: break-word !important;
+        text-overflow: unset !important;
+        font-size: 1.35rem !important;
+        line-height: 1.3 !important;
+    }
+    [data-testid="stMetricValue"] > div {
+        white-space: normal !important;
+        word-break: break-word !important;
+        overflow-wrap: break-word !important;
+        text-overflow: unset !important;
+    }
+    [data-testid="stMetricLabel"] {
+        white-space: normal !important;
+        overflow-wrap: break-word !important;
+        font-size: 0.95rem !important;
+    }
+    [data-testid="stMetric"] {
+        background: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        border-radius: 12px;
+        padding: 12px 16px;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.03);
     }
 </style>
 """, unsafe_allow_html=True)
@@ -207,7 +236,7 @@ HISTORICAL_PRESETS = [
     {"label": "Gempa Palu–Donggala (2018) — Sesar Palu-Koro", "lat": -0.18, "lon": 119.85, "depth": 10.0},
     {"label": "Gempa Mamuju–Majene (2021) — Sesar Naik Mamuju", "lat": -2.98, "lon": 118.90, "depth": 18.0},
     {"label": "Gempa Ambon (2019) — Sesar Aktif Dangkal", "lat": -3.61, "lon": 128.36, "depth": 10.0},
-    {"label": "Gempa Halmahera Selatan (2019) — Zona Maluku Utara", "lat": 0.58, "lon": 128.02, "depth": 10.0},
+    {"label": "Gempa Halmahera Selatan (2019) — Zona Maluku Utara", "lat": -0.58, "lon": 128.02, "depth": 10.0},
     {"label": "Gempa Laut Banda Dalam (2020) — Zona Subduksi Dalam (>400 km)", "lat": -6.52, "lon": 129.85, "depth": 420.0},
     {"label": "Gempa Jayapura (2023) — Sesar Naik Dangkal", "lat": -2.53, "lon": 140.68, "depth": 10.0}
 ]
@@ -348,56 +377,78 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs([
 with tab1:
     col_inp, col_res = st.columns([5, 7])
     
+    # 1. Inisialisasi State Awal sebelum widget dibuat
+    if "input_lat" not in st.session_state:
+        st.session_state["input_lat"] = -8.30
+    if "input_lon" not in st.session_state:
+        st.session_state["input_lon"] = 116.40
+    if "input_depth" not in st.session_state:
+        st.session_state["input_depth"] = 10.0
+    if "last_applied_click" not in st.session_state:
+        st.session_state["last_applied_click"] = None
+        
+    # 2. Terapkan pending_click jika ada SEBELUM widget input dibuat, lalu hapus
+    if "pending_click" in st.session_state and st.session_state["pending_click"] is not None:
+        p_click = st.session_state.pop("pending_click")
+        st.session_state["input_lat"] = float(p_click[0])
+        st.session_state["input_lon"] = float(p_click[1])
+        st.session_state["last_applied_click"] = p_click
+
+    # 3. Callback on_change agar preset & kota hanya mengisi koordinat SEKALI saat pilihan berganti
+    def on_preset_change():
+        sel = st.session_state.get("preset_selector")
+        if sel and sel != HISTORICAL_PRESETS[0]["label"]:
+            matched = next((p for p in HISTORICAL_PRESETS if p["label"] == sel), None)
+            if matched:
+                st.session_state["input_lat"] = float(matched["lat"])
+                st.session_state["input_lon"] = float(matched["lon"])
+                st.session_state["input_depth"] = float(matched["depth"])
+                st.session_state["last_applied_click"] = None
+
+    def on_city_change():
+        sel = st.session_state.get("city_selector")
+        if sel and sel != "-- Pilih Kota Acuan Seismik --":
+            matched_c = next((c for c in INDONESIA_CITIES if c["name"] == sel), None)
+            if matched_c:
+                st.session_state["input_lat"] = float(matched_c["lat"])
+                st.session_state["input_lon"] = float(matched_c["lon"])
+                st.session_state["input_depth"] = float(matched_c["depth"])
+                st.session_state["last_applied_click"] = None
+
     with col_inp:
         st.subheader("📍 Parameter Lokasi & Hiposenter")
         
-        # Inisialisasi Session State
-        if "input_lat" not in st.session_state:
-            st.session_state["input_lat"] = -8.30
-        if "input_lon" not in st.session_state:
-            st.session_state["input_lon"] = 116.40
-        if "input_depth" not in st.session_state:
-            st.session_state["input_depth"] = 10.0
-            
-        # 1. Preset Gempa Historis Terkenal
+        # Selectbox Preset Gempa Historis
         preset_names = [p["label"] for p in HISTORICAL_PRESETS]
-        selected_preset = st.selectbox(
+        st.selectbox(
             "Pilih Preset Gempa Historis BMKG:",
             options=preset_names,
-            index=0,
+            key="preset_selector",
+            on_change=on_preset_change,
             help="Pilih contoh gempa nyata untuk mengisi lintang, bujur, dan kedalaman secara otomatis."
         )
-        if selected_preset != preset_names[0]:
-            matched = next(p for p in HISTORICAL_PRESETS if p["label"] == selected_preset)
-            st.session_state["input_lat"] = matched["lat"]
-            st.session_state["input_lon"] = matched["lon"]
-            st.session_state["input_depth"] = matched["depth"]
 
-        # 2. Pencarian Kota Acuan
+        # Selectbox Kota Acuan
         city_names = ["-- Pilih Kota Acuan Seismik --"] + [c["name"] for c in INDONESIA_CITIES]
-        selected_city = st.selectbox(
+        st.selectbox(
             "Cari Koordinat Kota Acuan:",
             options=city_names,
-            index=0
+            key="city_selector",
+            on_change=on_city_change
         )
-        if selected_city != city_names[0]:
-            matched_c = next(c for c in INDONESIA_CITIES if c["name"] == selected_city)
-            st.session_state["input_lat"] = matched_c["lat"]
-            st.session_state["input_lon"] = matched_c["lon"]
-            st.session_state["input_depth"] = matched_c["depth"]
 
         st.markdown("---")
         
-        # Form Input Koordinat
+        # Form Input Koordinat (TANPA argumen value, murni terikat key)
         c_lat, c_lon = st.columns(2)
         with c_lat:
             val_lat = st.number_input(
                 "Lintang / Latitude (°)",
                 min_value=float(su.LAT_RANGE[0]),
                 max_value=float(su.LAT_RANGE[1]),
-                value=float(st.session_state["input_lat"]),
                 step=0.05,
                 format="%.3f",
+                key="input_lat",
                 help="Rentang: −15.0 s.d. 8.0"
             )
         with c_lon:
@@ -405,9 +456,9 @@ with tab1:
                 "Bujur / Longitude (°)",
                 min_value=float(su.LON_RANGE[0]),
                 max_value=float(su.LON_RANGE[1]),
-                value=float(st.session_state["input_lon"]),
                 step=0.05,
                 format="%.3f",
+                key="input_lon",
                 help="Rentang: 94.0 s.d. 142.0"
             )
             
@@ -415,8 +466,8 @@ with tab1:
             "Kedalaman Hiposenter / Depth (km)",
             min_value=float(su.DEPTH_RANGE[0]),
             max_value=float(su.DEPTH_RANGE[1]),
-            value=float(st.session_state["input_depth"]),
             step=1.0,
+            key="input_depth",
             help="Rentang: 0 s.d. 700 km"
         )
         
@@ -490,10 +541,10 @@ with tab1:
         if map_out and map_out.get("last_clicked"):
             c_lat = round(float(map_out["last_clicked"]["lat"]), 3)
             c_lon = round(float(map_out["last_clicked"]["lng"]), 3)
+            click_coord = (c_lat, c_lon)
             if su.LAT_RANGE[0] <= c_lat <= su.LAT_RANGE[1] and su.LON_RANGE[0] <= c_lon <= su.LON_RANGE[1]:
-                if abs(c_lat - val_lat) > 0.001 or abs(c_lon - val_lon) > 0.001:
-                    st.session_state["input_lat"] = c_lat
-                    st.session_state["input_lon"] = c_lon
+                if click_coord != st.session_state.get("last_applied_click") and (abs(c_lat - val_lat) > 0.001 or abs(c_lon - val_lon) > 0.001):
+                    st.session_state["pending_click"] = click_coord
                     st.rerun()
                     
         btn_run = st.button("⚡ Jalankan Analisis Seismik", type="primary", use_container_width=True)
@@ -518,7 +569,7 @@ with tab1:
                 
             near_city, near_dist = find_nearest_city(val_lat, val_lon)
             
-            # Kartu Indikator Utama
+            # Kartu Indikator Utama (Teks lengkap tanpa terpotong)
             c_k1, c_k2, c_k3 = st.columns(3)
             with c_k1:
                 st.metric("Zona Seismik", res["zona"])
@@ -529,11 +580,21 @@ with tab1:
                 
             st.caption(f"📍 Kota terdekat: **{near_city}** (±{near_dist} km)")
             
-            # Grafik Batang Peluang 4 Kategori Magnitudo
+            # Grafik Batang Peluang 4 Kategori Magnitudo (Urutan su.MAG_LABELS eksplisit via Altair)
             st.markdown("**Distribusi Peluang Kategori Magnitudo:**")
-            proba_data = {label: float(res[f"P({label})"]) for label in su.MAG_LABELS}
-            chart_df = pd.DataFrame(list(proba_data.items()), columns=["Kategori", "Peluang"])
-            st.bar_chart(chart_df.set_index("Kategori"))
+            proba_rows = [{"Kategori": label, "Peluang": float(res[f"P({label})"])} for label in su.MAG_LABELS]
+            chart_df = pd.DataFrame(proba_rows)
+            chart = (
+                alt.Chart(chart_df)
+                .mark_bar(cornerRadiusTopLeft=6, cornerRadiusTopRight=6, color="#0F172A")
+                .encode(
+                    x=alt.X("Kategori:N", sort=su.MAG_LABELS, title="Kategori Magnitudo", axis=alt.Axis(labelAngle=0)),
+                    y=alt.Y("Peluang:Q", title="Peluang", axis=alt.Axis(format="%")),
+                    tooltip=[alt.Tooltip("Kategori:N"), alt.Tooltip("Peluang:Q", format=".2%")]
+                )
+                .properties(height=260)
+            )
+            st.altair_chart(chart, use_container_width=True)
             
             # Profil Zona Terkait
             z_id = int(res["zone_id"])

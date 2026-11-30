@@ -179,3 +179,67 @@ def test_mongo_tidak_tersedia(monkeypatch):
     records, connected = app.get_recent_history()
     assert records == []
     assert connected is False
+
+# =============================================================
+# j. Uji Interaktivitas Preset & Input Manual (AppTest)
+# =============================================================
+def test_preset_lalu_ubah_lintang_manual(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    try:
+        import streamlit_folium
+        monkeypatch.setattr(streamlit_folium, "st_folium", lambda *args, **kwargs: {"last_clicked": None})
+    except Exception:
+        pass
+
+    at = AppTest.from_file("app.py", default_timeout=30)
+    at.run()
+    assert not at.exception
+
+    # 1. Pilih preset (misal Aceh 2004)
+    at.selectbox(key="preset_selector").select("Gempa & Tsunami Aceh (2004) — Episenter Barat Sumatra").run()
+    assert at.session_state["input_lat"] == 3.32
+    assert at.session_state["input_lon"] == 95.85
+
+    # 2. Ubah lintang secara manual
+    at.number_input(key="input_lat").set_value(2.50).run()
+    # Pastikan nilai manual dipertahankan dan TIDAK tertimpa oleh preset
+    assert at.session_state["input_lat"] == 2.50
+    assert not at.exception
+
+    # 3. Jalankan tombol analisis untuk memastikan prediksi memakai lintang manual
+    for btn in at.button:
+        if "Analisis" in getattr(btn, "label", ""):
+            btn.click().run()
+            break
+    assert not at.exception
+
+def test_preset_lalu_pilih_kota(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    try:
+        import streamlit_folium
+        monkeypatch.setattr(streamlit_folium, "st_folium", lambda *args, **kwargs: {"last_clicked": None})
+    except Exception:
+        pass
+
+    at = AppTest.from_file("app.py", default_timeout=30)
+    at.run()
+    assert not at.exception
+
+    # 1. Pilih preset
+    at.selectbox(key="preset_selector").select("Gempa & Tsunami Aceh (2004) — Episenter Barat Sumatra").run()
+    assert at.session_state["input_lat"] == 3.32
+
+    # 2. Pilih kota acuan (misal Padang, Sumatera Barat)
+    at.selectbox(key="city_selector").select("Padang, Sumatera Barat").run()
+    # Koordinat harus persis sama dengan kota Padang
+    assert at.session_state["input_lat"] == -0.95
+    assert at.session_state["input_lon"] == 100.35
+    assert at.session_state["input_depth"] == 22.0
+    assert not at.exception
+
+def test_preset_halmahera_selatan_lintang_negatif():
+    import app
+    matched = next((p for p in app.HISTORICAL_PRESETS if "Halmahera Selatan" in p["label"]), None)
+    assert matched is not None, "Preset Halmahera Selatan tidak ditemukan"
+    assert matched["lat"] == -0.58, f"Lintang Halmahera Selatan harus -0.58 (selatan khatulistiwa), didapat: {matched['lat']}"
+
