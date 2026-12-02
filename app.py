@@ -550,26 +550,75 @@ with tab1:
                     
         btn_run = st.button("⚡ Jalankan Analisis Seismik", type="primary", use_container_width=True)
 
-    with col_res:
-        st.subheader("📋 Hasil Analisis Model")
-        
-        # Validasi Input via seismic_utils (WAJIB SESUAI ATURAN NOMOR 4)
+    # Jalankan prediksi dan simpan ke MongoDB HANYA saat tombol submit ditekan secara eksplisit
+    if btn_run:
         input_errors = su.validate_input(val_lat, val_lon, val_depth)
-        
         if input_errors:
-            for err in input_errors:
-                st.error(f"⚠️ {err}")
+            st.session_state["sim_errors"] = input_errors
+            st.session_state.pop("sim_result", None)
         else:
+            st.session_state.pop("sim_errors", None)
             # Prediksi Resmi via su.predict (SATU-SATUNYA SUMBER KEBENARAN)
             res_df = su.predict(art, [val_lat], [val_lon], [val_depth])
-            res = res_df.iloc[0]
-            
+            res_row = res_df.iloc[0]
+            near_city, near_dist = find_nearest_city(val_lat, val_lon)
+
+            exec_seq = st.session_state.get("sim_exec_counter", 0) + 1
+            st.session_state["sim_exec_counter"] = exec_seq
+            exec_id = f"{datetime.now(timezone.utc).isoformat()}#{exec_seq}"
+
+            st.session_state["sim_result"] = {
+                "exec_id": exec_id,
+                "lat": float(val_lat),
+                "lon": float(val_lon),
+                "depth": float(val_depth),
+                "res": res_row.to_dict(),
+                "near_city": near_city,
+                "near_dist": near_dist
+            }
+
+            # Proteksi anti-duplikat: pastikan insert MongoDB hanya 1x per ID eksekusi tombol
+            if st.session_state.get("last_saved_exec_id") != exec_id:
+                wib_now = datetime.now(timezone(timedelta(hours=7))).strftime("%Y-%m-%d %H:%M:%S WIB")
+                record_mongo = {
+                    "waktu_wib": wib_now,
+                    "latitude": float(val_lat),
+                    "longitude": float(val_lon),
+                    "depth_km": float(val_depth),
+                    "zona": str(res_row["zona"]),
+                    "kategori_prediksi": str(res_row["kategori_prediksi"]),
+                    "p_m5": float(res_row["P(M≥5,0)"]),
+                    "kota_terdekat": f"{near_city} ({near_dist} km)"
+                }
+                save_simulation(record_mongo)
+                st.session_state["last_saved_exec_id"] = exec_id
+
+    with col_res:
+        st.subheader("📋 Hasil Analisis Model")
+
+        sim_errors = st.session_state.get("sim_errors")
+        sim_result = st.session_state.get("sim_result")
+
+        if sim_errors:
+            for err in sim_errors:
+                st.error(f"⚠️ {err}")
+        elif sim_result is not None:
+            res = sim_result["res"]
+            near_city = sim_result["near_city"]
+            near_dist = sim_result["near_dist"]
+
+            # Tandai jika input diubah sejak analisis terakhir dijalankan
+            if (
+                abs(float(val_lat) - sim_result["lat"]) > 1e-6
+                or abs(float(val_lon) - sim_result["lon"]) > 1e-6
+                or abs(float(val_depth) - sim_result["depth"]) > 1e-6
+            ):
+                st.caption("ℹ️ Parameter input berubah. Tekan **⚡ Jalankan Analisis Seismik** untuk memperbarui hasil & menyimpannya ke riwayat.")
+
             # Peringatan Ekstrapolasi jika data sel historis minim
             if res["peringatan"]:
                 st.warning(f"⚠️ {res['peringatan']} (Kejadian historis di sel grid ini: {res['kejadian_historis_sel']})")
-                
-            near_city, near_dist = find_nearest_city(val_lat, val_lon)
-            
+
             # Kartu Indikator Utama (Teks lengkap tanpa terpotong)
             c_k1, c_k2, c_k3 = st.columns(3)
             with c_k1:
@@ -578,9 +627,9 @@ with tab1:
                 st.metric("Kategori Paling Umum", res["kategori_prediksi"])
             with c_k3:
                 st.metric("Peluang M ≥ 5,0", f"{res['P(M≥5,0)']:.1%}")
-                
+
             st.caption(f"📍 Kota terdekat: **{near_city}** (±{near_dist} km)")
-            
+
             # Grafik Batang Peluang 4 Kategori Magnitudo (Urutan su.MAG_LABELS eksplisit via Altair)
             st.markdown("**Distribusi Peluang Kategori Magnitudo:**")
             proba_rows = [{"Kategori": label, "Peluang": float(res[f"P({label})"])} for label in su.MAG_LABELS]
@@ -596,7 +645,7 @@ with tab1:
                 .properties(height=260)
             )
             st.altair_chart(chart, use_container_width=True)
-            
+
             # Profil Zona Terkait
             z_id = int(res["zone_id"])
             if z_id != -1 and not profile_df.empty:
@@ -608,20 +657,11 @@ with tab1:
                     c_zp1.markdown(f"• **Jumlah Kejadian:** {zp['jumlah']:,} gempa")
                     c_zp2.markdown(f"• **Kedalaman Median:** {zp['kedalaman_median']:.1f} km")
                     c_zp3.markdown(f"• **Frekuensi M≥5:** {zp['M5_per_tahun']:.1f} kejadian/thn")
-                    
-            # Simpan ke MongoDB Atlas (Langkah 7.6)
-            wib_now = datetime.now(timezone(timedelta(hours=7))).strftime("%Y-%m-%d %H:%M:%S WIB")
-            record_mongo = {
-                "waktu_wib": wib_now,
-                "latitude": float(val_lat),
-                "longitude": float(val_lon),
-                "depth_km": float(val_depth),
-                "zona": str(res["zona"]),
-                "kategori_prediksi": str(res["kategori_prediksi"]),
-                "p_m5": float(res["P(M≥5,0)"]),
-                "kota_terdekat": f"{near_city} ({near_dist} km)"
-            }
-            save_simulation(record_mongo)
+        else:
+            st.info(
+                "Pilih lokasi pada form input, preset BMKG, kota acuan, atau klik langsung pada peta, "
+                "lalu tekan tombol **⚡ Jalankan Analisis Seismik** untuk menjalankan simulasi model dan mencatatnya ke riwayat."
+            )
 
     # Riwayat Simulasi Terbaru
     st.divider()
@@ -819,6 +859,9 @@ with tab4:
         st.markdown("#### 6. Tingkat Pengaruh Fitur (Feature Importance)")
         st.caption("Fitur murni fisis spasial & kedalaman tanpa kebocoran waktu atau target magnitudo.")
         fi_df = pd.DataFrame(rep["feature_importance"])
+        sort_cols = [c for c in ["Impurity (MDI)", "Permutation (Δ macro-F1)"] if c in fi_df.columns]
+        if sort_cols:
+            fi_df = fi_df.sort_values(by=sort_cols[0], ascending=False).reset_index(drop=True)
         st.dataframe(fi_df, use_container_width=True, hide_index=True)
         
     # Uji Temporal & Ablasi

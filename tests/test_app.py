@@ -296,3 +296,121 @@ def test_batch_csv_kolom_lokasi(monkeypatch):
             break
     assert found_batch_df, "Dataframe hasil batch tidak ditemukan pada halaman"
 
+# =============================================================
+# k. Uji Tidak Ada Auto-Simulasi & Auto-Save MongoDB Saat Load/Rerun
+# =============================================================
+def test_tidak_auto_simulasi_dan_mongo_hanya_saat_submit(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    import pymongo
+
+    try:
+        import streamlit_folium
+        monkeypatch.setattr(streamlit_folium, "st_folium", lambda *args, **kwargs: {"last_clicked": None})
+    except Exception:
+        pass
+
+    inserted_docs = []
+
+    class FakeCursor:
+        def sort(self, *args, **kwargs):
+            return self
+
+        def limit(self, *args, **kwargs):
+            return list(inserted_docs)
+
+    class FakeCollection:
+        def insert_one(self, doc):
+            inserted_docs.append(dict(doc))
+
+        def find(self, *args, **kwargs):
+            return FakeCursor()
+
+    class FakeDB:
+        def __getitem__(self, name):
+            return FakeCollection()
+
+    class FakeAdmin:
+        def command(self, cmd):
+            return {"ok": 1}
+
+    class FakeMongoClient:
+        def __init__(self, *args, **kwargs):
+            self.admin = FakeAdmin()
+
+        def __getitem__(self, name):
+            return FakeDB()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(pymongo, "MongoClient", FakeMongoClient)
+
+    at = AppTest.from_file("app.py", default_timeout=30)
+    at.secrets["MONGO_URI"] = "mongodb://fake-localhost:27017"
+
+    # 1. Initial load: tidak boleh auto-simulasi dan tidak boleh insert ke MongoDB
+    at.run()
+    assert not at.exception
+    assert len(inserted_docs) == 0, f"Initial load tidak boleh menulis ke MongoDB, tetapi ditemukan {len(inserted_docs)} insert"
+    assert not any(getattr(m, "label", "") == "Zona Seismik" for m in at.metric), (
+        "Hasil simulasi tidak boleh muncul sebelum tombol submit ditekan"
+    )
+
+    # 2. Ubah preset dan edit lintang manual (tanpa klik tombol submit): tetap 0 insert
+    at.selectbox(key="preset_selector").select("Gempa Padang 2009 · M7,7 · Z1 · Sumatra").run()
+    at.number_input(key="input_lat").set_value(-1.25).run()
+    assert not at.exception
+    assert len(inserted_docs) == 0, "Perubahan input/rerun tidak boleh memicu insert ke MongoDB"
+
+    # 3. Klik tombol Analisis: harus memicu tepat 1 insert dan menampilkan hasil
+    for btn in at.button:
+        if "Analisis" in getattr(btn, "label", ""):
+            btn.click().run()
+            break
+    assert not at.exception
+    assert len(inserted_docs) == 1, f"Harus ada tepat 1 insert setelah tombol Analisis ditekan, didapat {len(inserted_docs)}"
+    assert inserted_docs[0]["latitude"] == -1.25
+    assert any(getattr(m, "label", "") == "Zona Seismik" for m in at.metric)
+
+    # 4. Rerun berikutnya (misal ubah kedalaman tanpa klik tombol Analisis): tidak boleh insert ganda
+    at.slider(key="input_depth").set_value(45.0).run()
+    assert not at.exception
+    assert len(inserted_docs) == 1, "Rerun setelah submit tidak boleh menyimpan ulang data ke MongoDB"
+
+    # 5. Klik tombol Analisis lagi untuk input baru: bertambah menjadi 2 insert
+    for btn in at.button:
+        if "Analisis" in getattr(btn, "label", ""):
+            btn.click().run()
+            break
+    assert not at.exception
+    assert len(inserted_docs) == 2
+    assert inserted_docs[1]["depth_km"] == 45.0
+
+# =============================================================
+# l. Uji Urutan Tabel Feature Importance (Descending)
+# =============================================================
+def test_feature_importance_urut_descending(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    try:
+        import streamlit_folium
+        monkeypatch.setattr(streamlit_folium, "st_folium", lambda *args, **kwargs: {"last_clicked": None})
+    except Exception:
+        pass
+
+    at = AppTest.from_file("app.py", default_timeout=30)
+    at.run()
+    assert not at.exception
+
+    fi_df = None
+    for df_elem in at.dataframe:
+        df = df_elem.value
+        if "fitur" in df.columns and "Impurity (MDI)" in df.columns:
+            fi_df = df
+            break
+
+    assert fi_df is not None, "Tabel Feature Importance tidak ditemukan di UI"
+    assert fi_df["Impurity (MDI)"].is_monotonic_decreasing, (
+        f"Tabel Feature Importance harus urut descending berdasarkan Impurity (MDI), didapat:\n{fi_df}"
+    )
+    assert fi_df.iloc[0]["fitur"] != "zone_6", "Fitur kurang berpengaruh (zone_6) tidak boleh berada di baris teratas"
+
