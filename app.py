@@ -4,6 +4,7 @@ Aplikasi Web: GeoSeismik BMKG — Klasterisasi Zona Seismik & Estimasi Magnitudo
 Berdasarkan Katalog Gempabumi BMKG 1998–2024 & Siklus Metodologi CRISP-DM.
 """
 import os
+import re
 import math
 import io
 from datetime import datetime, timezone, timedelta
@@ -682,6 +683,99 @@ BATCH_COLUMN_ALIASES = {
     "depth_km": ["depth_km", "depth", "depthkm", "kedalaman", "kedalaman_km", "dalam", "z"],
 }
 
+BATCH_LOCATION_ALIASES = ("lokasi", "wilayah", "kota", "city")
+BATCH_TIME_ALIASES = ("waktu", "time")
+BATCH_MAIN_COLUMNS = [
+    "lokasi",
+    "latitude",
+    "longitude",
+    "depth_km",
+    "zone_id",
+    "zona",
+    "kategori_prediksi",
+    *[f"P({lbl})" for lbl in su.MAG_LABELS],
+]
+
+COMPASS_ID_MAP = {
+    "N": "Utara",
+    "S": "Selatan",
+    "E": "Timur",
+    "W": "Barat",
+    "NE": "Timur Laut",
+    "NW": "Barat Laut",
+    "SE": "Tenggara",
+    "SW": "Barat Daya",
+    "NNE": "Timur Laut",
+    "ENE": "Timur Laut",
+    "NNW": "Barat Laut",
+    "WNW": "Barat Laut",
+    "SSE": "Tenggara",
+    "ESE": "Tenggara",
+    "SSW": "Barat Daya",
+    "WSW": "Barat Daya",
+}
+_USGS_DIR_OF_RE = re.compile(
+    r"(?i)\b(NNE|ENE|NNW|WNW|SSE|ESE|SSW|WSW|NE|NW|SE|SW|N|S|E|W)\s+of\b"
+)
+
+
+def translate_usgs_place(place_val, lat: float, lon: float) -> str:
+    """Terjemahkan format lokasi USGS (mis. '142 km SSW of ...') ke Bahasa Indonesia."""
+    if pd.isna(place_val) or str(place_val).strip() == "":
+        city, dist = find_nearest_city(lat, lon)
+        return f"{city} ({dist} km)"
+    text = str(place_val).strip()
+    return _USGS_DIR_OF_RE.sub(
+        lambda m: f"{COMPASS_ID_MAP[m.group(1).upper()]} dari",
+        text,
+    )
+
+
+def format_batch_outputs(valid_df: pd.DataFrame, res_pred: pd.DataFrame, extra_cols: list):
+    """Susun tabel web (template baku 11 kolom + opsional waktu) dan tabel unduhan CSV."""
+    lats = valid_df["latitude"].to_numpy(dtype=float)
+    lons = valid_df["longitude"].to_numpy(dtype=float)
+
+    loc_src = next((c for c in BATCH_LOCATION_ALIASES if c in extra_cols), None)
+    lokasi_vals = []
+    if loc_src is not None:
+        for val, la, lo in zip(valid_df[loc_src], lats, lons):
+            if pd.isna(val) or str(val).strip() == "":
+                city, dist = find_nearest_city(la, lo)
+                lokasi_vals.append(f"{city} ({dist} km)")
+            else:
+                lokasi_vals.append(str(val).strip())
+    elif "place" in extra_cols:
+        for val, la, lo in zip(valid_df["place"], lats, lons):
+            lokasi_vals.append(translate_usgs_place(val, la, lo))
+    else:
+        for la, lo in zip(lats, lons):
+            city, dist = find_nearest_city(la, lo)
+            lokasi_vals.append(f"{city} ({dist} km)")
+
+    base_df = res_pred.reset_index(drop=True).copy()
+    base_df["lokasi"] = lokasi_vals
+
+    # Susun DataFrame pratinjau web sesuai template baku 11 kolom (+ opsional 'waktu' setelah 'lokasi')
+    time_src = next((c for c in BATCH_TIME_ALIASES if c in extra_cols), None)
+    web_cols = list(BATCH_MAIN_COLUMNS)
+    if time_src is not None:
+        base_df["waktu"] = valid_df[time_src].reset_index(drop=True)
+        web_cols = ["lokasi", "waktu", *BATCH_MAIN_COLUMNS[1:]]
+    web_df = base_df[web_cols].copy()
+
+    # Susun DataFrame unduhan CSV: 11 kolom baku di depan, lalu kolom tambahan bawaan asli
+    trailing_orig_cols = [c for c in extra_cols if c != loc_src]
+    download_df = base_df[BATCH_MAIN_COLUMNS].copy()
+    for col in trailing_orig_cols:
+        if col not in download_df.columns:
+            download_df[col] = valid_df[col].reset_index(drop=True)
+    for meta_col in ("P(M≥5,0)", "kejadian_historis_sel", "peringatan"):
+        if meta_col in base_df.columns and meta_col not in download_df.columns:
+            download_df[meta_col] = base_df[meta_col]
+
+    return web_df, download_df
+
 
 def read_uploaded_csv_auto(uploaded_file) -> pd.DataFrame:
     """Baca berkas CSV dengan deteksi delimiter otomatis (koma/titik koma) dan aman encoding."""
@@ -794,12 +888,12 @@ with tab2:
     uploaded_file = st.file_uploader("Pilih Berkas CSV:", type=["csv"])
     if uploaded_file is None:
         st.session_state.pop("batch_file_sig", None)
-        st.session_state.pop("batch_result_df", None)
+        st.session_state.pop("batch_result_data", None)
     else:
         file_sig = f"{getattr(uploaded_file, 'name', '')}:{getattr(uploaded_file, 'size', 0)}"
         if st.session_state.get("batch_file_sig") != file_sig:
             st.session_state["batch_file_sig"] = file_sig
-            st.session_state.pop("batch_result_df", None)
+            st.session_state.pop("batch_result_data", None)
 
         try:
             df_upload = read_uploaded_csv_auto(uploaded_file)
@@ -857,22 +951,23 @@ with tab2:
 
                 if btn_batch:
                     with st.spinner(f"Memproses {len(valid_df)} baris data valid..."):
-                        res_batch = su.predict(art, valid_df["latitude"], valid_df["longitude"], valid_df["depth_km"])
+                        res_pred = su.predict(art, valid_df["latitude"], valid_df["longitude"], valid_df["depth_km"])
+                        web_df, download_df = format_batch_outputs(valid_df, res_pred, extra_cols)
 
-                    # Sertakan kolom tambahan dari CSV unggahan (mis. time, place, lokasi, mag) di depan kolom hasil
-                    if extra_cols:
-                        extra_df = valid_df[extra_cols].reset_index(drop=True)
-                        res_batch = pd.concat([extra_df, res_batch.reset_index(drop=True)], axis=1)
+                    st.session_state["batch_result_data"] = {
+                        "web_df": web_df,
+                        "download_df": download_df,
+                    }
 
-                    st.session_state["batch_result_df"] = res_batch
+                saved_data = st.session_state.get("batch_result_data")
+                if saved_data is not None:
+                    web_df = saved_data["web_df"]
+                    download_df = saved_data["download_df"]
+                    st.success(f"✅ Berhasil memproses **{len(web_df)} baris** data valid.")
+                    st.dataframe(web_df, use_container_width=True, hide_index=True)
 
-                saved_batch = st.session_state.get("batch_result_df")
-                if saved_batch is not None:
-                    st.success(f"✅ Berhasil memproses **{len(saved_batch)} baris** data valid.")
-                    st.dataframe(saved_batch, use_container_width=True, hide_index=True)
-
-                    # Tombol Unduh Hasil
-                    csv_bytes = saved_batch.to_csv(index=False).encode("utf-8")
+                    # Tombol Unduh Hasil (11 kolom baku di depan + kolom asli pengguna di belakang)
+                    csv_bytes = download_df.to_csv(index=False).encode("utf-8")
                     st.download_button(
                         "💾 Unduh Hasil Prediksi CSV",
                         data=csv_bytes,
@@ -886,11 +981,11 @@ with tab2:
                     c_b1, c_b2 = st.columns(2)
                     with c_b1:
                         st.markdown("**Frekuensi per Zona Seismik:**")
-                        zone_counts = saved_batch["zona"].value_counts()
+                        zone_counts = web_df["zona"].value_counts()
                         st.bar_chart(zone_counts)
                     with c_b2:
                         st.markdown("**Frekuensi per Kategori Magnitudo:**")
-                        cat_counts = saved_batch["kategori_prediksi"].value_counts()
+                        cat_counts = web_df["kategori_prediksi"].value_counts()
                         st.bar_chart(cat_counts)
 
 # =============================================================

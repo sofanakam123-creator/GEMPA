@@ -439,14 +439,14 @@ def test_batch_csv_usgs_campuran_domain_dan_kolom_ekstra(monkeypatch):
     at.run()
     assert not at.exception
 
-    # Format standar USGS: pakai 'depth' (bukan depth_km), plus kolom referensi time, mag, place
+    # Format standar USGS: pakai 'depth' (bukan depth_km), plus kolom teknis (nst, gap) & referensi time, mag, place
     # Baris 1 & 2 di Indonesia, Baris 3 (Papua Nugini >142 BT) & Baris 4 (Samudra Hindia <94 BT) di luar domain
     usgs_csv = (
-        "Time, Latitude , Longitude ,depth,mag,place\n"
-        "2024-05-01T01:00:00Z,-8.30,116.40,10.0,4.8,Lombok\n"
-        "2024-05-01T02:00:00Z,-6.87,107.02,11.0,5.2,Cianjur\n"
-        "2024-05-01T03:00:00Z,-5.50,145.20,35.0,6.0,Papua New Guinea\n"
-        "2024-05-01T04:00:00Z,2.00,91.50,20.0,5.1,Indian Ocean\n"
+        "Time, Latitude , Longitude ,depth,mag,nst,gap,place\n"
+        "2024-05-01T01:00:00Z,-8.30,116.40,10.0,4.8,35,70,\"142 km SSW of Gambiran Satu, Indonesia\"\n"
+        "2024-05-01T02:00:00Z,-6.87,107.02,11.0,5.2,40,60,\"10 km NE of Cianjur, Indonesia\"\n"
+        "2024-05-01T03:00:00Z,-5.50,145.20,35.0,6.0,50,55,\"50 km E of Madang, Papua New Guinea\"\n"
+        "2024-05-01T04:00:00Z,2.00,91.50,20.0,5.1,22,90,\"100 km W of Banda Aceh, Indonesia\"\n"
     ).encode("utf-8")
 
     at.file_uploader[0].upload("usgs_katalog.csv", usgs_csv).run()
@@ -469,7 +469,7 @@ def test_batch_csv_usgs_campuran_domain_dan_kolom_ekstra(monkeypatch):
     at.button(key="btn_batch_analyze").click().run()
     assert not at.exception
 
-    # Pastikan hasil prediksi hanya memuat 2 baris Indonesia & tetap mempertahankan kolom referensi
+    # Pastikan tabel web terurut baku: lokasi, waktu, latitude..P(Kuat) tanpa kolom teknis (mag, nst, gap, place)
     batch_df = None
     for df_elem in at.dataframe:
         df = df_elem.value
@@ -478,9 +478,84 @@ def test_batch_csv_usgs_campuran_domain_dan_kolom_ekstra(monkeypatch):
             break
     assert batch_df is not None, "Dataframe hasil batch USGS tidak ditemukan"
     assert len(batch_df) == 2
-    for ref_col in ("time", "mag", "place"):
-        assert ref_col in batch_df.columns, f"Kolom referensi '{ref_col}' harus dipertahankan di hasil"
-    assert list(batch_df["place"]) == ["Lombok", "Cianjur"]
+
+    expected_web_cols = [
+        "lokasi", "waktu", "latitude", "longitude", "depth_km",
+        "zone_id", "zona", "kategori_prediksi",
+        "P(Kecil (<4,0))", "P(Ringan (4,0–4,9))", "P(Sedang (5,0–5,9))", "P(Kuat (≥6,0))"
+    ]
+    assert list(batch_df.columns) == expected_web_cols
+    for hidden_col in ("mag", "nst", "gap", "place"):
+        assert hidden_col not in batch_df.columns, f"Kolom teknis '{hidden_col}' tidak boleh muncul di pratinjau web"
+
+    assert batch_df.iloc[0]["lokasi"] == "142 km Barat Daya dari Gambiran Satu, Indonesia"
+    assert batch_df.iloc[1]["lokasi"] == "10 km Timur Laut dari Cianjur, Indonesia"
+
+    # Pastikan file unduhan menempatkan 11 kolom baku di depan + kolom asli di belakang kolom probabilitas
+    download_df = at.session_state["batch_result_data"]["download_df"]
+    expected_11 = [
+        "lokasi", "latitude", "longitude", "depth_km",
+        "zone_id", "zona", "kategori_prediksi",
+        "P(Kecil (<4,0))", "P(Ringan (4,0–4,9))", "P(Sedang (5,0–5,9))", "P(Kuat (≥6,0))"
+    ]
+    assert list(download_df.columns[:11]) == expected_11
+    for orig_col in ("time", "mag", "nst", "gap", "place"):
+        assert orig_col in download_df.columns[11:], f"Kolom asli '{orig_col}' harus tetap ada di belakang pada file unduhan"
+
+
+def test_batch_csv_tanpa_lokasi_dan_terjemahan_arah_lengkap(monkeypatch):
+    import app
+    from streamlit.testing.v1 import AppTest
+
+    # Uji langsung semua singkatan arah mata angin sesuai tabel aturan
+    assert app.translate_usgs_place("10 km N of A", 0, 100) == "10 km Utara dari A"
+    assert app.translate_usgs_place("10 km S of A", 0, 100) == "10 km Selatan dari A"
+    assert app.translate_usgs_place("10 km E of A", 0, 100) == "10 km Timur dari A"
+    assert app.translate_usgs_place("10 km W of A", 0, 100) == "10 km Barat dari A"
+    assert app.translate_usgs_place("10 km NE of A", 0, 100) == "10 km Timur Laut dari A"
+    assert app.translate_usgs_place("10 km NNE of A", 0, 100) == "10 km Timur Laut dari A"
+    assert app.translate_usgs_place("10 km ENE of A", 0, 100) == "10 km Timur Laut dari A"
+    assert app.translate_usgs_place("10 km NW of A", 0, 100) == "10 km Barat Laut dari A"
+    assert app.translate_usgs_place("10 km NNW of A", 0, 100) == "10 km Barat Laut dari A"
+    assert app.translate_usgs_place("10 km WNW of A", 0, 100) == "10 km Barat Laut dari A"
+    assert app.translate_usgs_place("10 km SE of A", 0, 100) == "10 km Tenggara dari A"
+    assert app.translate_usgs_place("10 km SSE of A", 0, 100) == "10 km Tenggara dari A"
+    assert app.translate_usgs_place("10 km ESE of A", 0, 100) == "10 km Tenggara dari A"
+    assert app.translate_usgs_place("10 km SW of A", 0, 100) == "10 km Barat Daya dari A"
+    assert app.translate_usgs_place("10 km SSW of A", 0, 100) == "10 km Barat Daya dari A"
+    assert app.translate_usgs_place("10 km WSW of A", 0, 100) == "10 km Barat Daya dari A"
+
+    try:
+        import streamlit_folium
+        monkeypatch.setattr(streamlit_folium, "st_folium", lambda *args, **kwargs: {"last_clicked": None})
+    except Exception:
+        pass
+
+    at = AppTest.from_file("app.py", default_timeout=30)
+    at.run()
+    assert not at.exception
+
+    # CSV hanya punya latitude, longitude, depth_km (tanpa lokasi maupun place) -> isi otomatis kota terdekat
+    no_loc_csv = b"latitude,longitude,depth_km\n-6.20,106.85,15.0\n"
+    at.file_uploader[0].upload("polos.csv", no_loc_csv).run()
+    assert not at.exception
+    at.button(key="btn_batch_analyze").click().run()
+    assert not at.exception
+
+    batch_df = None
+    for df_elem in at.dataframe:
+        df = df_elem.value
+        if "zone_id" in df.columns and "kategori_prediksi" in df.columns:
+            batch_df = df
+            break
+    assert batch_df is not None
+    expected_11 = [
+        "lokasi", "latitude", "longitude", "depth_km",
+        "zone_id", "zona", "kategori_prediksi",
+        "P(Kecil (<4,0))", "P(Ringan (4,0–4,9))", "P(Sedang (5,0–5,9))", "P(Kuat (≥6,0))"
+    ]
+    assert list(batch_df.columns) == expected_11
+    assert "Jakarta" in batch_df.iloc[0]["lokasi"]
 
 
 def test_batch_csv_excel_titik_koma_sinonim_indonesia_dan_nan(monkeypatch):
