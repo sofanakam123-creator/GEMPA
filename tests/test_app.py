@@ -284,6 +284,16 @@ def test_batch_csv_kolom_lokasi(monkeypatch):
     at.file_uploader[0].upload("data_uji.csv", csv_bytes).run()
     assert not at.exception
 
+    # Sebelum tombol analisis batch ditekan, dataframe hasil belum boleh muncul (tidak auto-analisis)
+    assert not any(
+        "zone_id" in df_elem.value.columns and "kategori_prediksi" in df_elem.value.columns
+        for df_elem in at.dataframe
+    ), "Batch CSV tidak boleh auto-menganalisis sebelum tombol Analisis ditekan"
+
+    # Klik tombol (bubble) analisis batch CSV
+    at.button(key="btn_batch_analyze").click().run()
+    assert not at.exception
+
     # Periksa dataframe hasil: kolom 'lokasi' harus disertakan di depan
     found_batch_df = False
     for df_elem in at.dataframe:
@@ -449,6 +459,16 @@ def test_batch_csv_usgs_campuran_domain_dan_kolom_ekstra(monkeypatch):
         f"Notifikasi st.info penyaringan domain tidak ditemukan: {info_texts}"
     )
 
+    # Sebelum tombol analisis ditekan, dataframe hasil belum muncul
+    assert not any(
+        "zone_id" in df_elem.value.columns and "kategori_prediksi" in df_elem.value.columns
+        for df_elem in at.dataframe
+    )
+
+    # Klik tombol analisis batch CSV
+    at.button(key="btn_batch_analyze").click().run()
+    assert not at.exception
+
     # Pastikan hasil prediksi hanya memuat 2 baris Indonesia & tetap mempertahankan kolom referensi
     batch_df = None
     for df_elem in at.dataframe:
@@ -486,6 +506,10 @@ def test_batch_csv_excel_titik_koma_sinonim_indonesia_dan_nan(monkeypatch):
     at.file_uploader[0].upload("excel_id.csv", excel_id_csv).run()
     assert not at.exception
     assert not at.error, f"CSV Excel Indonesia seharusnya valid: {at.error}"
+
+    # Klik tombol analisis batch CSV
+    at.button(key="btn_batch_analyze").click().run()
+    assert not at.exception
 
     batch_df = None
     for df_elem in at.dataframe:

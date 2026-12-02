@@ -792,7 +792,15 @@ with tab2:
     )
     
     uploaded_file = st.file_uploader("Pilih Berkas CSV:", type=["csv"])
-    if uploaded_file is not None:
+    if uploaded_file is None:
+        st.session_state.pop("batch_file_sig", None)
+        st.session_state.pop("batch_result_df", None)
+    else:
+        file_sig = f"{getattr(uploaded_file, 'name', '')}:{getattr(uploaded_file, 'size', 0)}"
+        if st.session_state.get("batch_file_sig") != file_sig:
+            st.session_state["batch_file_sig"] = file_sig
+            st.session_state.pop("batch_result_df", None)
+
         try:
             df_upload = read_uploaded_csv_auto(uploaded_file)
         except Exception as ex:
@@ -830,44 +838,60 @@ with tab2:
 
                 if out_of_domain > 0:
                     st.info(
-                        f"ℹ️ Memproses **{len(valid_df)}** baris valid di wilayah Indonesia "
+                        f"ℹ️ Terdeteksi **{len(valid_df)}** baris valid di wilayah Indonesia "
                         f"(**{out_of_domain}** baris di luar batas domain Indonesia otomatis dilewati)."
                     )
+                else:
+                    st.info(f"📄 Berkas siap dianalisis: **{len(valid_df)}** baris valid di wilayah Indonesia.")
+
                 if dropped_nan > 0:
                     st.caption(f"🧹 {dropped_nan} baris dengan nilai koordinat/kedalaman kosong atau non-numerik telah dibersihkan.")
 
-                with st.spinner(f"Memproses {len(valid_df)} baris data valid..."):
-                    res_batch = su.predict(art, valid_df["latitude"], valid_df["longitude"], valid_df["depth_km"])
-
-                # Sertakan kolom tambahan dari CSV unggahan (mis. time, place, lokasi, mag) di depan kolom hasil
-                if extra_cols:
-                    extra_df = valid_df[extra_cols].reset_index(drop=True)
-                    res_batch = pd.concat([extra_df, res_batch.reset_index(drop=True)], axis=1)
-                    
-                st.success(f"✅ Berhasil memproses **{len(res_batch)} baris** data valid.")
-                st.dataframe(res_batch, use_container_width=True, hide_index=True)
-                
-                # Tombol Unduh Hasil
-                csv_bytes = res_batch.to_csv(index=False).encode("utf-8")
-                st.download_button(
-                    "💾 Unduh Hasil Prediksi CSV",
-                    data=csv_bytes,
-                    file_name="hasil_prediksi_seismik.csv",
-                    mime="text/csv"
+                # Tombol (bubble) konfirmasi eksplisit agar tidak auto-analisis saat upload
+                btn_batch = st.button(
+                    "⚡ Jalankan Analisis Batch CSV",
+                    type="primary",
+                    use_container_width=True,
+                    key="btn_batch_analyze"
                 )
-                    
-                # Grafik Ringkasan Distribusi
-                st.markdown("---")
-                st.subheader("📊 Distribusi Hasil Batch")
-                c_b1, c_b2 = st.columns(2)
-                with c_b1:
-                    st.markdown("**Frekuensi per Zona Seismik:**")
-                    zone_counts = res_batch["zona"].value_counts()
-                    st.bar_chart(zone_counts)
-                with c_b2:
-                    st.markdown("**Frekuensi per Kategori Magnitudo:**")
-                    cat_counts = res_batch["kategori_prediksi"].value_counts()
-                    st.bar_chart(cat_counts)
+
+                if btn_batch:
+                    with st.spinner(f"Memproses {len(valid_df)} baris data valid..."):
+                        res_batch = su.predict(art, valid_df["latitude"], valid_df["longitude"], valid_df["depth_km"])
+
+                    # Sertakan kolom tambahan dari CSV unggahan (mis. time, place, lokasi, mag) di depan kolom hasil
+                    if extra_cols:
+                        extra_df = valid_df[extra_cols].reset_index(drop=True)
+                        res_batch = pd.concat([extra_df, res_batch.reset_index(drop=True)], axis=1)
+
+                    st.session_state["batch_result_df"] = res_batch
+
+                saved_batch = st.session_state.get("batch_result_df")
+                if saved_batch is not None:
+                    st.success(f"✅ Berhasil memproses **{len(saved_batch)} baris** data valid.")
+                    st.dataframe(saved_batch, use_container_width=True, hide_index=True)
+
+                    # Tombol Unduh Hasil
+                    csv_bytes = saved_batch.to_csv(index=False).encode("utf-8")
+                    st.download_button(
+                        "💾 Unduh Hasil Prediksi CSV",
+                        data=csv_bytes,
+                        file_name="hasil_prediksi_seismik.csv",
+                        mime="text/csv"
+                    )
+
+                    # Grafik Ringkasan Distribusi
+                    st.markdown("---")
+                    st.subheader("📊 Distribusi Hasil Batch")
+                    c_b1, c_b2 = st.columns(2)
+                    with c_b1:
+                        st.markdown("**Frekuensi per Zona Seismik:**")
+                        zone_counts = saved_batch["zona"].value_counts()
+                        st.bar_chart(zone_counts)
+                    with c_b2:
+                        st.markdown("**Frekuensi per Kategori Magnitudo:**")
+                        cat_counts = saved_batch["kategori_prediksi"].value_counts()
+                        st.bar_chart(cat_counts)
 
 # =============================================================
 # TAB 3 — PROFIL ZONA SEISMIK
