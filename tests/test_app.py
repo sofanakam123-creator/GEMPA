@@ -414,3 +414,112 @@ def test_feature_importance_urut_descending(monkeypatch):
     )
     assert fi_df.iloc[0]["fitur"] != "zone_6", "Fitur kurang berpengaruh (zone_6) tidak boleh berada di baris teratas"
 
+# =============================================================
+# m. Uji Fleksibilitas Batch CSV (Sinonim, Delimiter ;, Filter Domain)
+# =============================================================
+def test_batch_csv_usgs_campuran_domain_dan_kolom_ekstra(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    try:
+        import streamlit_folium
+        monkeypatch.setattr(streamlit_folium, "st_folium", lambda *args, **kwargs: {"last_clicked": None})
+    except Exception:
+        pass
+
+    at = AppTest.from_file("app.py", default_timeout=30)
+    at.run()
+    assert not at.exception
+
+    # Format standar USGS: pakai 'depth' (bukan depth_km), plus kolom referensi time, mag, place
+    # Baris 1 & 2 di Indonesia, Baris 3 (Papua Nugini >142 BT) & Baris 4 (Samudra Hindia <94 BT) di luar domain
+    usgs_csv = (
+        "Time, Latitude , Longitude ,depth,mag,place\n"
+        "2024-05-01T01:00:00Z,-8.30,116.40,10.0,4.8,Lombok\n"
+        "2024-05-01T02:00:00Z,-6.87,107.02,11.0,5.2,Cianjur\n"
+        "2024-05-01T03:00:00Z,-5.50,145.20,35.0,6.0,Papua New Guinea\n"
+        "2024-05-01T04:00:00Z,2.00,91.50,20.0,5.1,Indian Ocean\n"
+    ).encode("utf-8")
+
+    at.file_uploader[0].upload("usgs_katalog.csv", usgs_csv).run()
+    assert not at.exception
+    assert not at.error, f"Seharusnya tidak memblokir dengan error saat ada baris valid: {at.error}"
+
+    # Pastikan st.info menampilkan jumlah baris valid & dilewati
+    info_texts = [getattr(i, "value", "") for i in at.info]
+    assert any("2" in t and "otomatis dilewati" in t for t in info_texts), (
+        f"Notifikasi st.info penyaringan domain tidak ditemukan: {info_texts}"
+    )
+
+    # Pastikan hasil prediksi hanya memuat 2 baris Indonesia & tetap mempertahankan kolom referensi
+    batch_df = None
+    for df_elem in at.dataframe:
+        df = df_elem.value
+        if "zone_id" in df.columns and "kategori_prediksi" in df.columns:
+            batch_df = df
+            break
+    assert batch_df is not None, "Dataframe hasil batch USGS tidak ditemukan"
+    assert len(batch_df) == 2
+    for ref_col in ("time", "mag", "place"):
+        assert ref_col in batch_df.columns, f"Kolom referensi '{ref_col}' harus dipertahankan di hasil"
+    assert list(batch_df["place"]) == ["Lombok", "Cianjur"]
+
+
+def test_batch_csv_excel_titik_koma_sinonim_indonesia_dan_nan(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    try:
+        import streamlit_folium
+        monkeypatch.setattr(streamlit_folium, "st_folium", lambda *args, **kwargs: {"last_clicked": None})
+    except Exception:
+        pass
+
+    at = AppTest.from_file("app.py", default_timeout=30)
+    at.run()
+    assert not at.exception
+
+    # CSV Excel lokal Indonesia: pemisah ';', nama kolom Indonesia berspasi/kapital, angka koma desimal, plus 1 baris NaN
+    excel_id_csv = (
+        " Waktu ; Lintang ; BUJUR ; Kedalaman_KM ; Lokasi \n"
+        "2024-06-01;-8,30;116,40;10,5;Mataram\n"
+        "2024-06-02;abc;110,40;15,0;Rusak\n"
+        "2024-06-03;-0,95;100,35;22,0;Padang\n"
+    ).encode("utf-8-sig")
+
+    at.file_uploader[0].upload("excel_id.csv", excel_id_csv).run()
+    assert not at.exception
+    assert not at.error, f"CSV Excel Indonesia seharusnya valid: {at.error}"
+
+    batch_df = None
+    for df_elem in at.dataframe:
+        df = df_elem.value
+        if "zone_id" in df.columns and "kategori_prediksi" in df.columns:
+            batch_df = df
+            break
+    assert batch_df is not None
+    assert len(batch_df) == 2
+    assert "waktu" in batch_df.columns and "lokasi" in batch_df.columns
+    assert list(batch_df["lokasi"]) == ["Mataram", "Padang"]
+
+
+def test_batch_csv_error_semua_luar_domain_dan_kolom_wajib_hilang(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    try:
+        import streamlit_folium
+        monkeypatch.setattr(streamlit_folium, "st_folium", lambda *args, **kwargs: {"last_clicked": None})
+    except Exception:
+        pass
+
+    at = AppTest.from_file("app.py", default_timeout=30)
+    at.run()
+    assert not at.exception
+
+    # 1. Semua titik di luar batas wilayah Indonesia -> harus st.error
+    outside_csv = b"lat,lng,z\n35.6,139.7,30\n-33.8,151.2,10\n"
+    at.file_uploader[0].upload("jepang_aus.csv", outside_csv).run()
+    assert not at.exception
+    assert len(at.error) >= 1, "Harus menampilkan st.error jika 0 baris valid di Indonesia"
+
+    # 2. Kolom kedalaman tidak ada sama sekali (meski y & x ada) -> harus st.error
+    missing_depth_csv = b"y,x,lokasi\n-8.30,116.40,Lombok\n"
+    at.file_uploader[0].upload("tanpa_depth.csv", missing_depth_csv).run()
+    assert not at.exception
+    assert any("depth_km" in getattr(e, "value", "") for e in at.error)
+

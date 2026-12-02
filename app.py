@@ -676,9 +676,112 @@ with tab1:
 # =============================================================
 # TAB 2 — ANALISIS BATCH CSV
 # =============================================================
+BATCH_COLUMN_ALIASES = {
+    "latitude": ["latitude", "lat", "lintang", "lintang_deg", "y"],
+    "longitude": ["longitude", "lon", "long", "lng", "bujur", "bujur_deg", "x"],
+    "depth_km": ["depth_km", "depth", "depthkm", "kedalaman", "kedalaman_km", "dalam", "z"],
+}
+
+
+def read_uploaded_csv_auto(uploaded_file) -> pd.DataFrame:
+    """Baca berkas CSV dengan deteksi delimiter otomatis (koma/titik koma) dan aman encoding."""
+    for enc in ("utf-8-sig", "latin1"):
+        try:
+            uploaded_file.seek(0)
+            return pd.read_csv(uploaded_file, sep=None, engine="python", encoding=enc)
+        except UnicodeDecodeError:
+            continue
+    uploaded_file.seek(0)
+    return pd.read_csv(uploaded_file, sep=None, engine="python")
+
+
+def _to_numeric_clean(series: pd.Series) -> pd.Series:
+    """Konversi series ke numerik (mendukung koma desimal Indonesia) dan ubah gagal -> NaN."""
+    if pd.api.types.is_numeric_dtype(series):
+        return pd.to_numeric(series, errors="coerce")
+    cleaned = series.astype(str).str.strip().str.replace(",", ".", regex=False)
+    cleaned = cleaned.replace({"": np.nan, "nan": np.nan, "none": np.nan, "null": np.nan, "na": np.nan, "NaN": np.nan})
+    return pd.to_numeric(cleaned, errors="coerce")
+
+
+def prepare_batch_dataframe(df_raw: pd.DataFrame):
+    """Normalisasi nama kolom sinonim, bersihkan NaN, dan saring domain Indonesia.
+
+    Return dict:
+      - missing_groups: list nama kelompok kolom wajib yang tidak ditemukan
+      - valid_df: DataFrame baris valid (memuat latitude, longitude, depth_km + kolom ekstra)
+      - extra_cols: daftar nama kolom tambahan yang dipertahankan
+      - dropped_nan: jumlah baris dibuang akibat NaN/non-numerik
+      - out_of_domain: jumlah baris dilewati karena di luar domain Indonesia
+    """
+    norm_names = [str(c).lstrip("\ufeff").strip().lower() for c in df_raw.columns]
+    dedup_cols = []
+    seen = set()
+    keep_idx = []
+    for idx, name in enumerate(norm_names):
+        if name not in seen:
+            seen.add(name)
+            dedup_cols.append(name)
+            keep_idx.append(idx)
+
+    df_norm = df_raw.iloc[:, keep_idx].copy()
+    df_norm.columns = dedup_cols
+
+    mapped_sources = {}
+    missing_groups = []
+    for target_col, aliases in BATCH_COLUMN_ALIASES.items():
+        found = next((a for a in aliases if a in df_norm.columns), None)
+        if found is None:
+            missing_groups.append(target_col)
+        else:
+            mapped_sources[target_col] = found
+
+    if missing_groups:
+        return {
+            "missing_groups": missing_groups,
+            "valid_df": pd.DataFrame(),
+            "extra_cols": [],
+            "dropped_nan": 0,
+            "out_of_domain": 0,
+        }
+
+    selected_src_set = set(mapped_sources.values())
+    extra_cols = [c for c in df_norm.columns if c not in selected_src_set]
+
+    work_df = pd.DataFrame(index=df_norm.index)
+    for target_col in su.REQUIRED_COLUMNS:
+        work_df[target_col] = _to_numeric_clean(df_norm[mapped_sources[target_col]])
+    for col in extra_cols:
+        work_df[col] = df_norm[col]
+
+    n_before_nan = len(work_df)
+    work_df = work_df.dropna(subset=su.REQUIRED_COLUMNS).reset_index(drop=True)
+    dropped_nan = n_before_nan - len(work_df)
+
+    mask_domain = (
+        work_df["latitude"].between(su.LAT_RANGE[0], su.LAT_RANGE[1])
+        & work_df["longitude"].between(su.LON_RANGE[0], su.LON_RANGE[1])
+        & work_df["depth_km"].between(su.DEPTH_RANGE[0], su.DEPTH_RANGE[1])
+    )
+    valid_df = work_df[mask_domain].reset_index(drop=True)
+    out_of_domain = int((~mask_domain).sum())
+
+    return {
+        "missing_groups": [],
+        "valid_df": valid_df,
+        "extra_cols": extra_cols,
+        "dropped_nan": dropped_nan,
+        "out_of_domain": out_of_domain,
+    }
+
+
 with tab2:
     st.subheader("📂 Analisis Berkas CSV (Batch Processing)")
-    st.markdown("Unggah file CSV dengan kolom wajib: **`latitude`**, **`longitude`**, dan **`depth_km`**.")
+    st.markdown(
+        "Unggah file CSV (pemisah `,` atau `;`) yang memuat kolom lokasi & kedalaman "
+        "(mendukung format katalog **BMKG**, **USGS**, maupun **Excel lokal** dalam Bahasa Indonesia/Inggris). "
+        "Titik di luar batas wilayah Indonesia akan disaring otomatis."
+    )
     
     st.download_button(
         "📥 Unduh Format Contoh CSV",
@@ -691,32 +794,54 @@ with tab2:
     uploaded_file = st.file_uploader("Pilih Berkas CSV:", type=["csv"])
     if uploaded_file is not None:
         try:
-            df_upload = pd.read_csv(uploaded_file)
+            df_upload = read_uploaded_csv_auto(uploaded_file)
         except Exception as ex:
             st.error(f"Gagal membaca file CSV: {ex}")
             df_upload = None
             
         if df_upload is not None:
-            # Validasi struktur DataFrame via seismic_utils
-            checked_df, missing_cols = su.validate_frame(df_upload)
-            
-            if missing_cols:
-                st.error(f"⚠️ Kolom wajib tidak ditemukan: `{missing_cols}`. Pastikan berkas CSV memuat kolom: {su.REQUIRED_COLUMNS}")
-            elif checked_df is None or checked_df["valid"].sum() == 0:
-                st.error("⚠️ Tidak ada baris data yang valid untuk diproses.")
-                if checked_df is not None:
-                    st.dataframe(checked_df)
-            else:
-                ok_rows = checked_df[checked_df["valid"]].copy()
-                ok_idx = ok_rows.index  # indeks baris valid di checked_df (cocok dengan df_upload)
-                with st.spinner(f"Memproses {len(ok_rows)} baris data valid..."):
-                    res_batch = su.predict(art, ok_rows["latitude"], ok_rows["longitude"], ok_rows["depth_km"])
+            prep = prepare_batch_dataframe(df_upload)
+            missing_groups = prep["missing_groups"]
 
-                # Sertakan kolom ekstra dari CSV unggahan (mis. "lokasi") di depan kolom hasil
-                req_cols_lower = {c.lower() for c in su.REQUIRED_COLUMNS}
-                extra_cols = [c for c in df_upload.columns if c.lower() not in req_cols_lower]
+            if missing_groups:
+                alias_hints = ", ".join(
+                    f"`{g}` ({'/'.join(BATCH_COLUMN_ALIASES[g][:4])}/...)" for g in missing_groups
+                )
+                st.error(
+                    f"⚠️ Kelompok kolom wajib berikut tidak ditemukan pada berkas CSV: {alias_hints}."
+                )
+            elif len(prep["valid_df"]) == 0:
+                st.error(
+                    f"⚠️ Tidak ada baris data valid di dalam batas wilayah Indonesia "
+                    f"(Lintang {su.LAT_RANGE[0]:g} s.d. {su.LAT_RANGE[1]:g}, "
+                    f"Bujur {su.LON_RANGE[0]:g} s.d. {su.LON_RANGE[1]:g}, "
+                    f"Kedalaman {su.DEPTH_RANGE[0]:g} s.d. {su.DEPTH_RANGE[1]:g} km) untuk diproses."
+                )
+            else:
+                valid_df = prep["valid_df"]
+                extra_cols = prep["extra_cols"]
+                out_of_domain = prep["out_of_domain"]
+                dropped_nan = prep["dropped_nan"]
+
+                # Validasi konsistensi lewat seismic_utils sebelum prediksi
+                checked_df, _ = su.validate_frame(valid_df[su.REQUIRED_COLUMNS])
+                ok_mask = checked_df["valid"].to_numpy()
+                valid_df = valid_df.loc[ok_mask].reset_index(drop=True)
+
+                if out_of_domain > 0:
+                    st.info(
+                        f"ℹ️ Memproses **{len(valid_df)}** baris valid di wilayah Indonesia "
+                        f"(**{out_of_domain}** baris di luar batas domain Indonesia otomatis dilewati)."
+                    )
+                if dropped_nan > 0:
+                    st.caption(f"🧹 {dropped_nan} baris dengan nilai koordinat/kedalaman kosong atau non-numerik telah dibersihkan.")
+
+                with st.spinner(f"Memproses {len(valid_df)} baris data valid..."):
+                    res_batch = su.predict(art, valid_df["latitude"], valid_df["longitude"], valid_df["depth_km"])
+
+                # Sertakan kolom tambahan dari CSV unggahan (mis. time, place, lokasi, mag) di depan kolom hasil
                 if extra_cols:
-                    extra_df = df_upload.iloc[ok_idx][extra_cols].reset_index(drop=True)
+                    extra_df = valid_df[extra_cols].reset_index(drop=True)
                     res_batch = pd.concat([extra_df, res_batch.reset_index(drop=True)], axis=1)
                     
                 st.success(f"✅ Berhasil memproses **{len(res_batch)} baris** data valid.")
@@ -730,12 +855,6 @@ with tab2:
                     file_name="hasil_prediksi_seismik.csv",
                     mime="text/csv"
                 )
-                
-                # Baris Gagal / Tidak Valid
-                bad_rows = checked_df[~checked_df["valid"]]
-                if len(bad_rows) > 0:
-                    st.warning(f"⚠️ Ditemukan **{len(bad_rows)} baris tidak valid** yang dilewati:")
-                    st.dataframe(bad_rows[["latitude", "longitude", "depth_km", "pesan"]], use_container_width=True)
                     
                 # Grafik Ringkasan Distribusi
                 st.markdown("---")
