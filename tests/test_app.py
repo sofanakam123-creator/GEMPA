@@ -557,6 +557,37 @@ def test_batch_csv_tanpa_lokasi_dan_terjemahan_arah_lengkap(monkeypatch):
     assert list(batch_df.columns) == expected_11
     assert "Jakarta" in batch_df.iloc[0]["lokasi"]
 
+# =============================================================
+# n. Uji UI Bebas Emoji & Label Bersih
+# =============================================================
+def test_ui_bebas_emoji_dan_label_bersih(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    try:
+        import streamlit_folium
+        monkeypatch.setattr(streamlit_folium, "st_folium", lambda *args, **kwargs: {"last_clicked": None})
+    except Exception:
+        pass
+
+    allowed_non_ascii = set("—–·°≥≤−Δ×•±")
+    with open("app.py", "r", encoding="utf-8") as f:
+        app_src = f.read()
+    bad_chars = [(c, hex(ord(c))) for c in app_src if ord(c) > 127 and c not in allowed_non_ascii]
+    assert not bad_chars, f"Ditemukan karakter emoji/non-tipografi di app.py: {bad_chars}"
+
+    at = AppTest.from_file("app.py", default_timeout=30)
+    at.run()
+    assert not at.exception
+
+    # Pastikan label tombol dan tab bersih tanpa spasi awal atau akhir
+    for btn in at.button:
+        lbl = getattr(btn, "label", "")
+        if lbl:
+            assert lbl == lbl.strip(), f"Label tombol menyisakan spasi: {lbl!r}"
+    for tab in at.tabs:
+        lbl = getattr(tab, "label", "")
+        if lbl:
+            assert lbl == lbl.strip(), f"Label tab menyisakan spasi: {lbl!r}"
+
 
 def test_batch_csv_excel_titik_koma_sinonim_indonesia_dan_nan(monkeypatch):
     from streamlit.testing.v1 import AppTest

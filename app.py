@@ -24,7 +24,7 @@ from preset_gempa_katalog import HISTORICAL_PRESETS
 # -------------------------------------------------------------
 st.set_page_config(
     page_title="GeoSeismik BMKG — Klasterisasi & Klasifikasi AI",
-    page_icon="🌏",
+    page_icon=None,
     layout="wide",
     initial_sidebar_state="expanded"
 )
@@ -299,8 +299,7 @@ header_html = f"""
 <div class="main-header">
     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
         <div>
-            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 6px;">
-                <span style="font-size: 28px;">🌏</span>
+            <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 6px;">
                 <h1 style="margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.5px;">GeoSeismik BMKG</h1>
                 <span class="status-badge"><span class="pulse-dot"></span> MODEL TERKALIBRASI</span>
             </div>
@@ -319,7 +318,7 @@ st.markdown(header_html, unsafe_allow_html=True)
 
 # DISCLAIMER PERMANEN (WAJIB SESUAI ATURAN NOMOR 9)
 st.warning(
-    "⚠️ **Prototipe akademik.** Hasil menggambarkan **pola historis** di lokasi tersebut, "
+    "**Prototipe akademik.** Hasil menggambarkan **pola historis** di lokasi tersebut, "
     "**BUKAN** prediksi kapan atau seberapa besar gempa berikutnya."
 )
 
@@ -327,7 +326,7 @@ st.warning(
 # 6. SIDEBAR: METRIK UTAMA MODEL
 # -------------------------------------------------------------
 with st.sidebar:
-    st.header("📊 Ringkasan Model")
+    st.header("Ringkasan Model")
     mc = art["metrics"]["clustering"]
     mk = art["metrics"]["classification"]
     
@@ -352,11 +351,11 @@ with st.sidebar:
 # 7. STRUKTUR 5 TAB UTAMA APLIKASI
 # -------------------------------------------------------------
 tab1, tab2, tab3, tab4, tab5 = st.tabs([
-    "🌐 Simulasi & Peta",
-    "📂 Analisis Batch CSV",
-    "🗺️ Profil Zona",
-    "📈 Performa Model",
-    "📖 Panduan & Kamus Data"
+    "Simulasi & Peta",
+    "Analisis Batch CSV",
+    "Profil Zona",
+    "Performa Model",
+    "Panduan & Kamus Data"
 ])
 
 # =============================================================
@@ -415,7 +414,7 @@ with tab1:
                 st.session_state["preset_caption"] = ""
 
     with col_inp:
-        st.subheader("📍 Parameter Lokasi & Hiposenter")
+        st.subheader("Parameter Lokasi & Hiposenter")
         
         # Selectbox Preset Gempa Historis
         preset_names = [p["label"] for p in HISTORICAL_PRESETS]
@@ -475,11 +474,11 @@ with tab1:
         
         # Indikator Kedalaman Fisis
         if val_depth < 70.0:
-            d_desc = "🟢 Kerak Dangkal (<70 km) — Sering dirasakan kuat di permukaan"
+            d_desc = "Kerak Dangkal (<70 km) — Sering dirasakan kuat di permukaan"
         elif val_depth <= 300.0:
-            d_desc = "🟡 Menengah (70–300 km) — Zona penunjaman subduksi lempeng"
+            d_desc = "Menengah (70–300 km) — Zona penunjaman subduksi lempeng"
         else:
-            d_desc = "🔵 Dalam (>300 km) — Zona Wadati-Benioff mantel bumi"
+            d_desc = "Dalam (>300 km) — Zona Wadati-Benioff mantel bumi"
         st.caption(d_desc)
         
         # Kontrol Zoom Peta
@@ -491,11 +490,11 @@ with tab1:
             st.caption("Klik peta di bawah untuk memilih lokasi langsung:")
         with col_m2:
             if st.session_state["map_zoom_lock"]:
-                if st.button("🔓 Zoom Peta", help="Buka kunci scroll roda mouse"):
+                if st.button("Zoom Peta", help="Buka kunci scroll roda mouse"):
                     st.session_state["map_zoom_lock"] = False
                     st.rerun()
             else:
-                if st.button("🔒 Kunci Zoom", help="Kunci roda mouse agar halaman dapat di-scroll"):
+                if st.button("Kunci Zoom", help="Kunci roda mouse agar halaman dapat di-scroll"):
                     st.session_state["map_zoom_lock"] = True
                     st.rerun()
 
@@ -549,7 +548,7 @@ with tab1:
                     st.session_state["pending_click"] = click_coord
                     st.rerun()
                     
-        btn_run = st.button("⚡ Jalankan Analisis Seismik", type="primary", use_container_width=True)
+        btn_run = st.button("Jalankan Analisis Seismik", type="primary", use_container_width=True)
 
     # Jalankan prediksi dan simpan ke MongoDB HANYA saat tombol submit ditekan secara eksplisit
     if btn_run:
@@ -595,14 +594,14 @@ with tab1:
                 st.session_state["last_saved_exec_id"] = exec_id
 
     with col_res:
-        st.subheader("📋 Hasil Analisis Model")
+        st.subheader("Hasil Analisis Model")
 
         sim_errors = st.session_state.get("sim_errors")
         sim_result = st.session_state.get("sim_result")
 
         if sim_errors:
             for err in sim_errors:
-                st.error(f"⚠️ {err}")
+                st.error(err)
         elif sim_result is not None:
             res = sim_result["res"]
             near_city = sim_result["near_city"]
@@ -614,11 +613,11 @@ with tab1:
                 or abs(float(val_lon) - sim_result["lon"]) > 1e-6
                 or abs(float(val_depth) - sim_result["depth"]) > 1e-6
             ):
-                st.caption("ℹ️ Parameter input berubah. Tekan **⚡ Jalankan Analisis Seismik** untuk memperbarui hasil & menyimpannya ke riwayat.")
+                st.caption("Parameter input berubah. Tekan **Jalankan Analisis Seismik** untuk memperbarui hasil & menyimpannya ke riwayat.")
 
             # Peringatan Ekstrapolasi jika data sel historis minim
             if res["peringatan"]:
-                st.warning(f"⚠️ {res['peringatan']} (Kejadian historis di sel grid ini: {res['kejadian_historis_sel']})")
+                st.warning(f"{res['peringatan']} (Kejadian historis di sel grid ini: {res['kejadian_historis_sel']})")
 
             # Kartu Indikator Utama (Teks lengkap tanpa terpotong)
             c_k1, c_k2, c_k3 = st.columns(3)
@@ -629,7 +628,7 @@ with tab1:
             with c_k3:
                 st.metric("Peluang M ≥ 5,0", f"{res['P(M≥5,0)']:.1%}")
 
-            st.caption(f"📍 Kota terdekat: **{near_city}** (±{near_dist} km)")
+            st.caption(f"Kota terdekat: **{near_city}** (±{near_dist} km)")
 
             # Grafik Batang Peluang 4 Kategori Magnitudo (Urutan su.MAG_LABELS eksplisit via Altair)
             st.markdown("**Distribusi Peluang Kategori Magnitudo:**")
@@ -661,18 +660,18 @@ with tab1:
         else:
             st.info(
                 "Pilih lokasi pada form input, preset BMKG, kota acuan, atau klik langsung pada peta, "
-                "lalu tekan tombol **⚡ Jalankan Analisis Seismik** untuk menjalankan simulasi model dan mencatatnya ke riwayat."
+                "lalu tekan tombol **Jalankan Analisis Seismik** untuk menjalankan simulasi model dan mencatatnya ke riwayat."
             )
 
     # Riwayat Simulasi Terbaru
     st.divider()
-    st.subheader("🕒 Riwayat Simulasi Terbaru")
+    st.subheader("Riwayat Simulasi Terbaru")
     hist_records, is_db_connected = get_recent_history(limit=8)
     if is_db_connected and hist_records:
         df_hist = pd.DataFrame(hist_records)
         st.dataframe(df_hist, use_container_width=True, hide_index=True)
     elif not is_db_connected:
-        st.info("ℹ️ Koneksi riwayat database daring (MongoDB) belum dikonfigurasi pada secrets; riwayat sesi disimpan lokal di memori.")
+        st.info("Koneksi riwayat database daring (MongoDB) belum dikonfigurasi pada secrets; riwayat sesi disimpan lokal di memori.")
 
 # =============================================================
 # TAB 2 — ANALISIS BATCH CSV
@@ -870,7 +869,7 @@ def prepare_batch_dataframe(df_raw: pd.DataFrame):
 
 
 with tab2:
-    st.subheader("📂 Analisis Berkas CSV (Batch Processing)")
+    st.subheader("Analisis Berkas CSV (Batch Processing)")
     st.markdown(
         "Unggah file CSV (pemisah `,` atau `;`) yang memuat kolom lokasi & kedalaman "
         "(mendukung format katalog **BMKG**, **USGS**, maupun **Excel lokal** dalam Bahasa Indonesia/Inggris). "
@@ -878,7 +877,7 @@ with tab2:
     )
     
     st.download_button(
-        "📥 Unduh Format Contoh CSV",
+        "Unduh Format Contoh CSV",
         data=su.example_csv(),
         file_name="contoh_input_seismik.csv",
         mime="text/csv",
@@ -910,11 +909,11 @@ with tab2:
                     f"`{g}` ({'/'.join(BATCH_COLUMN_ALIASES[g][:4])}/...)" for g in missing_groups
                 )
                 st.error(
-                    f"⚠️ Kelompok kolom wajib berikut tidak ditemukan pada berkas CSV: {alias_hints}."
+                    f"Kelompok kolom wajib berikut tidak ditemukan pada berkas CSV: {alias_hints}."
                 )
             elif len(prep["valid_df"]) == 0:
                 st.error(
-                    f"⚠️ Tidak ada baris data valid di dalam batas wilayah Indonesia "
+                    f"Tidak ada baris data valid di dalam batas wilayah Indonesia "
                     f"(Lintang {su.LAT_RANGE[0]:g} s.d. {su.LAT_RANGE[1]:g}, "
                     f"Bujur {su.LON_RANGE[0]:g} s.d. {su.LON_RANGE[1]:g}, "
                     f"Kedalaman {su.DEPTH_RANGE[0]:g} s.d. {su.DEPTH_RANGE[1]:g} km) untuk diproses."
@@ -932,18 +931,18 @@ with tab2:
 
                 if out_of_domain > 0:
                     st.info(
-                        f"ℹ️ Terdeteksi **{len(valid_df)}** baris valid di wilayah Indonesia "
+                        f"Terdeteksi **{len(valid_df)}** baris valid di wilayah Indonesia "
                         f"(**{out_of_domain}** baris di luar batas domain Indonesia otomatis dilewati)."
                     )
                 else:
-                    st.info(f"📄 Berkas siap dianalisis: **{len(valid_df)}** baris valid di wilayah Indonesia.")
+                    st.info(f"Berkas siap dianalisis: **{len(valid_df)}** baris valid di wilayah Indonesia.")
 
                 if dropped_nan > 0:
-                    st.caption(f"🧹 {dropped_nan} baris dengan nilai koordinat/kedalaman kosong atau non-numerik telah dibersihkan.")
+                    st.caption(f"{dropped_nan} baris dengan nilai koordinat/kedalaman kosong atau non-numerik telah dibersihkan.")
 
-                # Tombol (bubble) konfirmasi eksplisit agar tidak auto-analisis saat upload
+                # Tombol konfirmasi eksplisit agar tidak auto-analisis saat upload
                 btn_batch = st.button(
-                    "⚡ Jalankan Analisis Batch CSV",
+                    "Jalankan Analisis Batch CSV",
                     type="primary",
                     use_container_width=True,
                     key="btn_batch_analyze"
@@ -963,13 +962,13 @@ with tab2:
                 if saved_data is not None:
                     web_df = saved_data["web_df"]
                     download_df = saved_data["download_df"]
-                    st.success(f"✅ Berhasil memproses **{len(web_df)} baris** data valid.")
+                    st.success(f"Berhasil memproses **{len(web_df)} baris** data valid.")
                     st.dataframe(web_df, use_container_width=True, hide_index=True)
 
                     # Tombol Unduh Hasil (11 kolom baku di depan + kolom asli pengguna di belakang)
                     csv_bytes = download_df.to_csv(index=False).encode("utf-8")
                     st.download_button(
-                        "💾 Unduh Hasil Prediksi CSV",
+                        "Unduh Hasil Prediksi CSV",
                         data=csv_bytes,
                         file_name="hasil_prediksi_seismik.csv",
                         mime="text/csv"
@@ -977,7 +976,7 @@ with tab2:
 
                     # Grafik Ringkasan Distribusi
                     st.markdown("---")
-                    st.subheader("📊 Distribusi Hasil Batch")
+                    st.subheader("Distribusi Hasil Batch")
                     c_b1, c_b2 = st.columns(2)
                     with c_b1:
                         st.markdown("**Frekuensi per Zona Seismik:**")
@@ -992,7 +991,7 @@ with tab2:
 # TAB 3 — PROFIL ZONA SEISMIK
 # =============================================================
 with tab3:
-    st.subheader("🗺️ Profil Karakteristik 7 Zona Seismik Indonesia")
+    st.subheader("Profil Karakteristik 7 Zona Seismik Indonesia")
     st.caption("Pusat klaster ditentukan menggunakan algoritma K-Means spasial 3D proyeksi kartesius km.")
     
     # Tabel Profil Lengkap
@@ -1028,7 +1027,7 @@ with tab3:
     st.map(map_pts, latitude="latitude", longitude="longitude", color="color", size=1800)
     
     st.info(
-        "💡 **Keterangan:** Nama zona merupakan label representatif dari pusat spasial zona (*centroid*). "
+        "**Keterangan:** Nama zona merupakan label representatif dari pusat spasial zona (*centroid*). "
         "Batas fisiografis aktual ditentukan oleh rentang koordinat cakupan lintang, bujur, dan geometri penunjaman lempeng."
     )
 
@@ -1036,7 +1035,7 @@ with tab3:
 # TAB 4 — PERFORMA MODEL (SEMUA ANGKA DARI BUNDLE)
 # =============================================================
 with tab4:
-    st.subheader("📈 Evaluasi & Validasi Ilmiah Model")
+    st.subheader("Evaluasi & Validasi Ilmiah Model")
     st.caption(
         "Seluruh metrik dan tabel performa diekstrak langsung dari artefak riset "
         "untuk menjamin integritas data (tanpa angka hard-code)."
@@ -1060,7 +1059,7 @@ with tab4:
     col_m8.metric("ROC-AUC OvR Macro", f"{m_class['ROC-AUC (OvR macro)']:.4f}")
     
     st.caption(
-        "📌 **Catatan Metodologi:** Akurasi mentah (~80%) bukan acuan utama karena data didominasi oleh "
+        "**Catatan Metodologi:** Akurasi mentah (~80%) bukan acuan utama karena data didominasi oleh "
         "gempa kecil (<4,0). Fokus utama adalah Macro-F1 dan Recall M≥5 untuk mendeteksi potensi bahaya gempa besar."
     )
     
@@ -1117,18 +1116,18 @@ with tab4:
 # TAB 5 — PANDUAN & KAMUS DATA
 # =============================================================
 with tab5:
-    st.subheader("📖 Panduan Penggunaan & Dokumentasi Metodologi")
+    st.subheader("Panduan Penggunaan & Dokumentasi Metodologi")
     
     st.markdown("""
-    ### 🎯 Cara Menggunakan Aplikasi
+    ### Cara Menggunakan Aplikasi
     1. **Pilih Lokasi:** Tentukan titik koordinat dengan mengetik lintang & bujur, memilih preset kota acuan, atau mengklik langsung pada peta interaktif.
     2. **Atur Kedalaman:** Geser slider kedalaman hiposenter gempa (0 s.d. 700 km).
-    3. **Jalankan Analisis:** Klik tombol **⚡ Jalankan Analisis Seismik** untuk memperoleh estimasi zona dan peluang magnitudo.
-    4. **Analisis Berkas:** Buka tab **📂 Analisis Batch CSV** untuk mengunggah ratusan titik koordinat sekaligus.
+    3. **Jalankan Analisis:** Klik tombol **Jalankan Analisis Seismik** untuk memperoleh estimasi zona dan peluang magnitudo.
+    4. **Analisis Berkas:** Buka tab **Analisis Batch CSV** untuk mengunggah ratusan titik koordinat sekaligus.
     
     ---
     
-    ### 📊 Kamus Variabel Input & Rentang yang Didukung
+    ### Kamus Variabel Input & Rentang yang Didukung
     | Parameter | Satuan | Rentang Valid | Keterangan Fisis |
     |---|---|---|---|
     | **Latitude (Lintang)** | Derajat desimal (°) | −15.0 s.d. 8.0 | Koordinat lintang wilayah kepulauan Indonesia |
@@ -1137,7 +1136,7 @@ with tab5:
     
     ---
     
-    ### 🏷️ 4 Kategori Magnitudo Gempa (Model Baru Bebas Leakage)
+    ### 4 Kategori Magnitudo Gempa (Model Baru Bebas Leakage)
     1. **Kecil (< 4,0):** Getaran mikro hingga minor; umumnya hanya terdeteksi seismometer sensitif.
     2. **Ringan (4,0 – 4,9):** Getaran terasa di dalam ruangan; minim risiko kerusakan struktural.
     3. **Sedang (5,0 – 5,9):** Gempa kuat tingkat menengah; berpotensi menimbulkan kerusakan ringan pada konstruksi rapuh.
@@ -1145,7 +1144,7 @@ with tab5:
     
     ---
     
-    ### 🔬 Ringkasan Siklus CRISP-DM & Bebas Data Leakage
+    ### Ringkasan Siklus CRISP-DM & Bebas Data Leakage
     Aplikasi ini mengintegrasikan seluruh tahapan standar CRISP-DM:
     * **Spasial Kartesius 3D:** Koordinat bola bumi diproyeksikan secara equirectangular ke satuan kilometer datar dengan titik acuan tengah Indonesia ($-2.5^\\circ$ LU, $118.0^\\circ$ BT) agar jarak antarkoordinat berdimensi Euclidean yang sebanding dengan kedalaman.
     * **Klasterisasi 7 Zona Seismik:** Memanfaatkan model **K-Means (k=7)** yang terpilih dari perbandingan 5 algoritma (DBSCAN, HDBSCAN, GMM, Agglomerative) karena stabilitas replikasi ARI tertinggi (0.988) dan noise 0%.
@@ -1153,7 +1152,7 @@ with tab5:
     
     ---
     
-    ### ⚠️ Keterbatasan Model & Hak Cipta Data
+    ### Keterbatasan Model & Hak Cipta Data
     * **Bukan Alat Peramal Waktu:** Model AI ini tidak dapat dan tidak ditujukan untuk memprediksi tanggal atau jam terjadinya gempa bumi di masa depan.
     * **Katalog BMKG:** Data historis bersumber dari Katalog Gempabumi BMKG periode 1998–2024 dengan lisensi *Creative Commons Attribution 4.0 International (CC BY 4.0)*.
     """)
