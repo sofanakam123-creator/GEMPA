@@ -654,18 +654,18 @@ def test_batch_csv_error_semua_luar_domain_dan_kolom_wajib_hilang(monkeypatch):
     assert any("depth_km" in getattr(e, "value", "") for e in at.error)
 
 # =============================================================
-# o. Uji Kartu "Kesimpulan & Panduan untuk Masyarakat Awam"
+# o. Uji Kartu "Ringkasan Hasil Analisis" (3 Poin Ringkas)
 # =============================================================
 def test_logika_kartu_kesimpulan_masyarakat_awam():
     import app
 
-    # 1. RELATIF AMAN (< 4,0 dengan peluang M>=5 rendah) - tidak boleh menulis "100% Aman"
+    # 1. RELATIF AMAN (< 4,0 dengan peluang M>=5 rendah)
     g_aman = app.build_public_guidance(-6.20, 106.85, 10.0, "Kecil (<4,0)", "Jakarta", 5.0, "Z2 · Jawa", p_m5=0.05)
     assert g_aman["status"] == "RELATIF AMAN"
-    assert g_aman["depth_category"] == "Dangkal (≤ 70 km)"
-    assert "100% aman" not in g_aman["status_note"].lower()
-    assert "100% aman" not in g_aman["impact_text"].lower()
-    assert "BMKG" in g_aman["disclaimer_text"] and "BNPB" in g_aman["disclaimer_text"]
+    assert g_aman["category_name"] == "Kecil"
+    assert g_aman["mag_range"] == "M < 4,0"
+    assert g_aman["depth_category"] == "Dangkal"
+    assert "Getaran mikro yang umumnya tidak terasa di permukaan" in g_aman["characteristic_text"]
 
     # 1b. Kecil (< 4,0) namun peluang M>=5 tinggi (>= 25%) -> WASPADA
     g_kecil_elevated = app.build_public_guidance(2.24, 97.11, 29.0, "Kecil (<4,0)", "Sinabang", 85.0, p_m5=0.35)
@@ -674,29 +674,36 @@ def test_logika_kartu_kesimpulan_masyarakat_awam():
     # 2. WASPADA (4,0 - 4,9) & kategori kedalaman menengah/dalam
     g_waspada_ringan = app.build_public_guidance(-7.80, 110.37, 25.0, "Ringan (4,0–4,9)", "Yogyakarta", 3.0)
     assert g_waspada_ringan["status"] == "WASPADA"
+    assert g_waspada_ringan["category_name"] == "Ringan"
+    assert g_waspada_ringan["mag_range"] == "M 4,0 – 4,9"
 
-    g_waspada_dalam = app.build_public_guidance(-5.69, 110.63, 350.0, "Sedang (5,0–5,9)", "Semarang", 150.0)
+    g_waspada_dalam = app.build_public_guidance(-5.69, 110.63, 374.0, "Sedang (5,0–5,9)", "Semarang", 150.0)
     assert g_waspada_dalam["status"] == "WASPADA"
-    assert g_waspada_dalam["depth_category"] == "Dalam (> 300 km)"
+    assert g_waspada_dalam["depth_category"] == "Dalam"
+    assert "Kedalaman 374.0 km · Kategori Dalam" in g_waspada_dalam["estimate_text"]
 
     # 3. RAWAN (5,0 - 5,9 pada kedalaman dangkal <= 70 km) & dukungan fallback string angka
     g_rawan = app.build_public_guidance(-6.87, 107.02, 11.0, "Sedang (5,0–5,9)", "Cianjur", 12.0)
     assert g_rawan["status"] == "RAWAN"
-    assert g_rawan["depth_category"] == "Dangkal (≤ 70 km)"
-    assert any("Drop, Cover, Hold On" in a for a in g_rawan["actions"])
+    assert g_rawan["category_name"] == "Sedang"
+    assert g_rawan["mag_range"] == "M 5,0 – 5,9"
+    assert g_rawan["depth_category"] == "Dangkal"
 
     g_rawan_str = app.build_public_guidance(-6.87, 107.02, 11.0, "5.4", "Cianjur", 12.0)
     assert g_rawan_str["status"] == "RAWAN"
 
-    # 4. BAHAYA (>= 6,0 dangkal di laut/pesisir -> peringatan tsunami)
-    g_bahaya = app.build_public_guidance(2.24, 97.11, 29.0, "Kuat (≥6,0)", "Sinabang / Simeulue, Aceh", 85.0, is_coastal_or_sea=True)
+    # 4. BAHAYA (>= 6,0)
+    g_bahaya = app.build_public_guidance(2.24, 97.11, 29.0, "Kuat (≥6,0)", "Sinabang / Simeulue, Aceh", 85.0)
     assert g_bahaya["status"] == "BAHAYA"
-    assert "tsunami" in g_bahaya["tsunami_warning"].lower()
-    assert any("dataran tinggi" in a.lower() for a in g_bahaya["actions"])
+    assert g_bahaya["category_name"] == "Kuat"
+    assert g_bahaya["mag_range"] == "M ≥ 6,0"
+    assert "tsunami" in g_bahaya["characteristic_text"].lower()
 
-    # 5. Kategori kedalaman Menengah (71 - 300 km) & HTML bebas indentasi blok kode Markdown (>=4 spasi)
-    assert app.classify_depth_category(150.0) == "Menengah (71–300 km)"
+    # 5. Kategori kedalaman Menengah & HTML bebas indentasi blok kode Markdown (>=4 spasi)
+    assert app.classify_depth_category(150.0) == "Menengah"
     html_out = app.format_public_guidance_html(g_bahaya)
+    assert "Ringkasan Hasil Analisis" in html_out
+    assert "Masyarakat Awam" not in html_out
     for line in html_out.splitlines():
         assert not line.startswith("    "), f"Baris HTML berindentasi >=4 spasi akan ter-render sebagai blok kode: {line!r}"
     assert "\n" not in html_out
@@ -715,9 +722,9 @@ def test_kartu_kesimpulan_reaktif_ui(monkeypatch):
     at.run()
     assert not at.exception
 
-    # Sebelum tombol ditekan, kartu kesimpulan belum muncul
+    # Sebelum tombol ditekan, kartu ringkasan belum muncul
     md_before = "\n".join(getattr(m, "value", "") for m in at.markdown)
-    assert "Kesimpulan & Panduan untuk Masyarakat Awam" not in md_before
+    assert "Ringkasan Hasil Analisis" not in md_before
 
     # Klik Jalankan Analisis Seismik untuk posisi awal
     for btn in at.button:
@@ -731,12 +738,12 @@ def test_kartu_kesimpulan_reaktif_ui(monkeypatch):
     card_md = card_mds[0]
     for line in card_md.splitlines():
         assert not line.startswith("    "), f"Markdown kartu tidak boleh berindentasi >=4 spasi: {line!r}"
-    assert "Kesimpulan & Panduan untuk Masyarakat Awam" in card_md
-    assert "Ringkasan Data Kejadian" in card_md
-    assert "Apa Artinya bagi Warga Sekitar?" in card_md
-    assert "Apa yang Harus Dilakukan?" in card_md
-    assert "BMKG dan BNPB" in card_md
-    assert "10.0 km" in card_md
+    assert "Ringkasan Hasil Analisis" in card_md
+    assert "Masyarakat Awam" not in card_md
+    assert "Kategori & Status:" in card_md
+    assert "Estimasi Magnitudo:" in card_md
+    assert "Karakteristik Gempa:" in card_md
+    assert "Kedalaman 10.0 km · Kategori Dangkal" in card_md
 
     # Verifikasi status pada badge kartu sinkron dengan hasil prediksi aktif
     sim_res = at.session_state["sim_result"]
@@ -763,6 +770,5 @@ def test_kartu_kesimpulan_reaktif_ui(monkeypatch):
 
     md_second = "\n".join(getattr(m, "value", "") for m in at.markdown)
     assert "Banda Aceh" in md_second
-    assert "150.0 km" in md_second
-    assert "Menengah (71–300 km)" in md_second
+    assert "Kedalaman 150.0 km · Kategori Menengah" in md_second
 
