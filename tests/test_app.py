@@ -653,3 +653,86 @@ def test_batch_csv_error_semua_luar_domain_dan_kolom_wajib_hilang(monkeypatch):
     assert not at.exception
     assert any("depth_km" in getattr(e, "value", "") for e in at.error)
 
+# =============================================================
+# o. Uji Kartu "Kesimpulan & Panduan untuk Masyarakat Awam"
+# =============================================================
+def test_logika_kartu_kesimpulan_masyarakat_awam():
+    import app
+
+    # 1. RELATIF AMAN (< 4,0) - tidak boleh menulis "100% Aman"
+    g_aman = app.build_public_guidance(-6.20, 106.85, 10.0, "Kecil (<4,0)", "Jakarta", 5.0, "Z2 · Jawa", p_m5=0.05)
+    assert g_aman["status"] == "RELATIF AMAN"
+    assert g_aman["depth_category"] == "Dangkal (≤ 70 km)"
+    assert "100% aman" not in g_aman["status_note"].lower()
+    assert "100% aman" not in g_aman["impact_text"].lower()
+    assert "BMKG" in g_aman["disclaimer_text"] and "BNPB" in g_aman["disclaimer_text"]
+
+    # 2. WASPADA (4,0 - 4,9) & kategori kedalaman menengah/dalam
+    g_waspada_ringan = app.build_public_guidance(-7.80, 110.37, 25.0, "Ringan (4,0–4,9)", "Yogyakarta", 3.0)
+    assert g_waspada_ringan["status"] == "WASPADA"
+
+    g_waspada_dalam = app.build_public_guidance(-5.69, 110.63, 350.0, "Sedang (5,0–5,9)", "Semarang", 150.0)
+    assert g_waspada_dalam["status"] == "WASPADA"
+    assert g_waspada_dalam["depth_category"] == "Dalam (> 300 km)"
+
+    # 3. RAWAN (5,0 - 5,9 pada kedalaman dangkal <= 70 km)
+    g_rawan = app.build_public_guidance(-6.87, 107.02, 11.0, "Sedang (5,0–5,9)", "Cianjur", 12.0)
+    assert g_rawan["status"] == "RAWAN"
+    assert g_rawan["depth_category"] == "Dangkal (≤ 70 km)"
+    assert any("Drop, Cover, Hold On" in a for a in g_rawan["actions"])
+
+    # 4. BAHAYA (>= 6,0 dangkal di laut/pesisir -> peringatan tsunami)
+    g_bahaya = app.build_public_guidance(2.24, 97.11, 29.0, "Kuat (≥6,0)", "Sinabang / Simeulue, Aceh", 85.0, is_coastal_or_sea=True)
+    assert g_bahaya["status"] == "BAHAYA"
+    assert "tsunami" in g_bahaya["tsunami_warning"].lower()
+    assert any("dataran tinggi" in a.lower() for a in g_bahaya["actions"])
+
+    # 5. Kategori kedalaman Menengah (71 - 300 km)
+    assert app.classify_depth_category(150.0) == "Menengah (71–300 km)"
+
+
+def test_kartu_kesimpulan_reaktif_ui(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    try:
+        import streamlit_folium
+        monkeypatch.setattr(streamlit_folium, "st_folium", lambda *args, **kwargs: {"last_clicked": None})
+    except Exception:
+        pass
+
+    at = AppTest.from_file("app.py", default_timeout=30)
+    at.run()
+    assert not at.exception
+
+    # Sebelum tombol ditekan, kartu kesimpulan belum muncul
+    md_before = "\n".join(getattr(m, "value", "") for m in at.markdown)
+    assert "Kesimpulan & Panduan untuk Masyarakat Awam" not in md_before
+
+    # Klik Jalankan Analisis Seismik untuk posisi awal
+    for btn in at.button:
+        if "Jalankan Analisis Seismik" in getattr(btn, "label", ""):
+            btn.click().run()
+            break
+    assert not at.exception
+
+    md_first = "\n".join(getattr(m, "value", "") for m in at.markdown)
+    assert "Kesimpulan & Panduan untuk Masyarakat Awam" in md_first
+    assert "Ringkasan Data Kejadian" in md_first
+    assert "Apa Artinya bagi Warga Sekitar?" in md_first
+    assert "Apa yang Harus Dilakukan?" in md_first
+    assert "BMKG dan BNPB" in md_first
+    assert "10.0 km" in md_first
+
+    # Ubah lokasi ke Banda Aceh & kedalaman ke 150 km lalu jalankan analisis ulang -> kartu harus bereaksi
+    at.selectbox(key="city_selector").select("Banda Aceh, Aceh").run()
+    at.slider(key="input_depth").set_value(150.0).run()
+    for btn in at.button:
+        if "Jalankan Analisis Seismik" in getattr(btn, "label", ""):
+            btn.click().run()
+            break
+    assert not at.exception
+
+    md_second = "\n".join(getattr(m, "value", "") for m in at.markdown)
+    assert "Banda Aceh" in md_second
+    assert "150.0 km" in md_second
+    assert "Menengah (71–300 km)" in md_second
+

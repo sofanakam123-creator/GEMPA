@@ -5,6 +5,7 @@ Berdasarkan Katalog Gempabumi BMKG 1998–2024 & Siklus Metodologi CRISP-DM.
 """
 import os
 import re
+import html
 import math
 import io
 from datetime import datetime, timezone, timedelta
@@ -74,6 +75,98 @@ st.markdown("""
         border-radius: 12px;
         border: 1px solid transparent;
         margin-bottom: 12px;
+    }
+
+    .guidance-card {
+        background: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        border-radius: 14px;
+        padding: 20px 22px;
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+        margin-top: 16px;
+        margin-bottom: 12px;
+    }
+
+    .guidance-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        padding-bottom: 12px;
+        border-bottom: 1px solid #E2E8F0;
+        margin-bottom: 14px;
+    }
+
+    .guidance-title {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 800;
+        color: #0F172A;
+        letter-spacing: -0.2px;
+    }
+
+    .guidance-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 5px 14px;
+        border-radius: 9999px;
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: 0.4px;
+        border: 1px solid transparent;
+    }
+
+    .guidance-section {
+        margin-bottom: 12px;
+    }
+
+    .guidance-section-title {
+        font-size: 13px;
+        font-weight: 700;
+        color: #0F172A;
+        margin-bottom: 4px;
+    }
+
+    .guidance-text {
+        margin: 0;
+        font-size: 13.5px;
+        line-height: 1.6;
+        color: #334155;
+    }
+
+    .guidance-list {
+        margin: 4px 0 0 0;
+        padding-left: 18px;
+        font-size: 13.5px;
+        line-height: 1.65;
+        color: #1E293B;
+    }
+
+    .guidance-list li {
+        margin-bottom: 4px;
+    }
+
+    .guidance-tsunami {
+        margin-top: 10px;
+        margin-bottom: 12px;
+        padding: 10px 14px;
+        border-radius: 10px;
+        background: #FEF2F2;
+        border: 1px solid #FECACA;
+        color: #991B1B;
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1.5;
+    }
+
+    .guidance-footer {
+        margin-top: 12px;
+        padding-top: 10px;
+        border-top: 1px dashed #CBD5E1;
+        font-size: 12px;
+        color: #64748B;
+        line-height: 1.5;
     }
     
     .pulse-dot {
@@ -246,6 +339,209 @@ def find_nearest_city(lat: float, lon: float):
             best_dist = d
             best_name = c["name"]
     return best_name, round(best_dist, 1)
+
+
+def classify_depth_category(depth_km: float) -> str:
+    """Klasifikasikan kedalaman gempa (km) menjadi istilah yang mudah dipahami awam."""
+    d = float(depth_km)
+    if d <= 70.0:
+        return "Dangkal (≤ 70 km)"
+    if d <= 300.0:
+        return "Menengah (71–300 km)"
+    return "Dalam (> 300 km)"
+
+
+def build_public_guidance(
+    lat: float,
+    lon: float,
+    depth_km: float,
+    kategori_prediksi: str,
+    near_city: str,
+    near_dist: float,
+    zona: str = "",
+    p_m5: float | None = None,
+    magnitudo: float | None = None,
+    is_coastal_or_sea: bool | None = None,
+) -> dict:
+    """Terjemahkan parameter teknis hasil analisis menjadi panduan siap pakai untuk masyarakat awam."""
+    d = float(depth_km)
+    depth_cat = classify_depth_category(d)
+
+    if magnitudo is not None:
+        m_val = float(magnitudo)
+        if m_val < 4.0:
+            mag_tier = 0
+        elif m_val < 5.0:
+            mag_tier = 1
+        elif m_val < 6.0:
+            mag_tier = 2
+        else:
+            mag_tier = 3
+        mag_desc = f"magnitudo M {m_val:.1f} ({kategori_prediksi})"
+    else:
+        kat_str = str(kategori_prediksi)
+        if "Kecil" in kat_str or "<4" in kat_str or "< 4" in kat_str:
+            mag_tier = 0
+        elif "Kuat" in kat_str or "≥6" in kat_str or "≥ 6" in kat_str:
+            mag_tier = 3
+        elif "Sedang" in kat_str or "5,0" in kat_str:
+            mag_tier = 2
+        elif "Ringan" in kat_str or "4,0" in kat_str:
+            mag_tier = 1
+        else:
+            mag_tier = 0
+        mag_desc = f"kategori magnitudo paling umum {kat_str}"
+
+    # Penentuan 4 Tingkat Status Kesiapsiagaan
+    tsunami_warning = ""
+    if mag_tier == 0:
+        status = "RELATIF AMAN"
+        badge_style = {"text": "#065F46", "bg": "#ECFDF5", "border": "#10B981"}
+        status_note = "Getaran mikro, sering tidak terasa dan tidak merusak bangunan."
+        impact_text = (
+            "Pada tingkat ini, getaran umumnya sangat lemah atau bahkan tidak terasa oleh warga di permukaan, "
+            "dan tidak menimbulkan kerusakan pada rumah maupun bangunan. Meski demikian, tetap biasakan kesiapsiagaan dasar."
+        )
+        actions = [
+            "Tetap tenang dan lanjutkan aktivitas sehari-hari secara normal.",
+            "Pastikan benda berat di rak tinggi atau lemari tertata rapi sebagai kebiasaan kesiapsiagaan rumah tangga.",
+            "Tetap ikuti informasi dan pembaruan resmi dari BMKG."
+        ]
+    elif mag_tier == 1 or (mag_tier == 2 and d > 70.0):
+        status = "WASPADA"
+        badge_style = {"text": "#92400E", "bg": "#FFFBEB", "border": "#F59E0B"}
+        status_note = "Guncangan terasa nyata di dalam ruangan dan menggoyangkan benda tergantung, namun umumnya belum merusak bangunan permanen."
+        if d > 70.0:
+            depth_impact = (
+                "Karena pusat gempa berada cukup dalam di bawah permukaan bumi, energi getarannya lebih menyebar luas "
+                "sehingga terasa di area yang lebar tetapi tidak sekuat gempa dangkal pada kekuatan yang sama."
+            )
+        else:
+            depth_impact = (
+                "Karena kedalaman gempa termasuk dangkal, getaran dapat terasa cukup jelas oleh warga di dalam rumah "
+                "dan membuat lampu gantung, jendela, atau barang ringan bergetar."
+            )
+        impact_text = (
+            f"Warga di sekitar lokasi dapat merasakan guncangan nyata di dalam ruangan, namun umumnya belum merusak struktur bangunan permanen. {depth_impact}"
+        )
+        actions = [
+            "Tetap tenang dan hindari kepanikan atau berlari tergesa-gesa di tangga.",
+            "Jauhi kaca jendela, cermin, lemari tinggi tanpa pengaman, atau benda gantung yang mudah jatuh.",
+            "Periksa sekilas kondisi rumah setelah getaran berhenti dan ikuti pengumuman resmi BMKG."
+        ]
+    elif mag_tier == 2 and d <= 70.0:
+        status = "RAWAN"
+        badge_style = {"text": "#9A3412", "bg": "#FFF7ED", "border": "#F97316"}
+        status_note = "Guncangan kuat di permukaan, berisiko meretakkan dinding atau merusak bangunan non-permanen."
+        impact_text = (
+            "Kombinasi kekuatan menengah dan kedalaman yang dangkal membuat guncangan terasa kuat di permukaan. "
+            "Barang-barang di rak dapat terjatuh, dinding rumah berpotensi retak ringan, dan bangunan non-permanen atau tua berisiko mengalami kerusakan."
+        )
+        actions = [
+            "Segera berlindung di bawah meja yang kokoh (Drop, Cover, Hold On) serta lindungi kepala dan leher dengan lengan atau bantal.",
+            "Jauhi kaca jendela, dinding retak, rak tinggi, serta jangan gunakan lift.",
+            "Setelah guncangan berhenti, keluarlah dengan tertib menuju titik kumpul terbuka yang jauh dari bangunan dan kabel listrik."
+        ]
+    else:
+        status = "BAHAYA"
+        badge_style = {"text": "#991B1B", "bg": "#FEF2F2", "border": "#EF4444"}
+        status_note = "Guncangan sangat kuat dan berisiko menimbulkan kerusakan berat."
+        depth_detail = (
+            "Kedalaman yang dangkal (≤ 70 km) menyebabkan pelepasan energi di permukaan terasa sangat kuat dan berpotensi merusak bangunan."
+            if d <= 70.0
+            else "Meskipun pusat gempa cukup dalam, energi gempanya sangat besar sehingga guncangan keras tetap terasa luas di permukaan."
+        )
+        impact_text = (
+            f"Guncangan terasa sangat kuat oleh masyarakat, benda berat dapat bergeser atau jatuh, dan berisiko menimbulkan kerusakan berat pada bangunan serta infrastruktur. {depth_detail}"
+        )
+        in_sea_or_coast = is_coastal_or_sea if is_coastal_or_sea is not None else (float(near_dist) >= 15.0)
+        if d <= 70.0 and in_sea_or_coast:
+            tsunami_warning = (
+                "Peringatan Potensi Tsunami: Gempa berkekuatan ≥ 6,0 pada kedalaman dangkal (≤ 70 km) di wilayah perairan/lepas pantai "
+                "berpotensi memicu tsunami. Warga di kawasan pesisir wajib segera menjauhi pantai menuju dataran tinggi."
+            )
+        actions = [
+            "Segera berlindung dari potensi reruntuhan saat guncangan berlangsung, lindungi kepala, dan jauhi bangunan bertingkat maupun tiang listrik.",
+            "Begitu guncangan mereda, segera keluar dan mengungsi ke lapangan terbuka yang aman dari risiko gempa susulan.",
+            "Jika berada di wilayah pesisir saat guncangan kuat/lama atau gempa laut dangkal, segera mengungsi ke dataran tinggi tanpa menunggu air laut surut, dan ikuti arahan resmi BMKG/BNPB."
+        ]
+
+    if p_m5 is not None and float(p_m5) >= 0.20 and mag_tier < 2:
+        impact_text += (
+            f" Catatan tambahan: wilayah ini tetap memiliki peluang historis sebesar {float(p_m5):.1%} "
+            "untuk mengalami gempa kategori merusak (M ≥ 5,0), sehingga standar bangunan tahan gempa tetap dianjurkan."
+        )
+
+    loc_label = f"sekitar {near_city} (±{float(near_dist):.1f} km)" if near_city else "lokasi simulasi"
+    zona_part = f" dalam {zona}" if zona else ""
+    p_m5_part = f" dengan peluang historis M ≥ 5,0 sebesar {float(p_m5):.1%}" if p_m5 is not None else ""
+    summary_text = (
+        f"Analisis titik koordinat ({float(lat):.2f}°, {float(lon):.2f}°) di {loc_label}{zona_part} "
+        f"menunjukkan pola historis {mag_desc}{p_m5_part}. "
+        f"Titik gempa berada pada kedalaman {d:.1f} km yang tergolong kategori {depth_cat}."
+    )
+
+    disclaimer_text = (
+        "Catatan: Informasi ini disusun untuk edukasi dan panduan kesiapsiagaan masyarakat berdasarkan pola historis, "
+        "bukan peramal waktu kejadian gempa. Selalu rujuk informasi dan peringatan resmi dari BMKG dan BNPB."
+    )
+
+    return {
+        "status": status,
+        "badge_style": badge_style,
+        "status_note": status_note,
+        "depth_category": depth_cat,
+        "summary_text": summary_text,
+        "impact_text": impact_text,
+        "tsunami_warning": tsunami_warning,
+        "actions": actions,
+        "disclaimer_text": disclaimer_text,
+    }
+
+
+def render_public_guidance_card(guidance: dict) -> None:
+    """Tampilkan kartu Kesimpulan & Panduan untuk Masyarakat Awam pada UI Streamlit."""
+    bs = guidance["badge_style"]
+    status_esc = html.escape(guidance["status"])
+    note_esc = html.escape(guidance["status_note"])
+    summary_esc = html.escape(guidance["summary_text"])
+    impact_esc = html.escape(guidance["impact_text"])
+    disclaimer_esc = html.escape(guidance["disclaimer_text"])
+    tsunami_html = (
+        f'<div class="guidance-tsunami">{html.escape(guidance["tsunami_warning"])}</div>'
+        if guidance["tsunami_warning"]
+        else ""
+    )
+    actions_html = "".join(f"<li>{html.escape(item)}</li>" for item in guidance["actions"])
+
+    card_html = f"""
+    <div class="guidance-card">
+        <div class="guidance-header">
+            <h4 class="guidance-title">Kesimpulan & Panduan untuk Masyarakat Awam</h4>
+            <span class="guidance-badge" style="color: {bs['text']}; background: {bs['bg']}; border-color: {bs['border']};">
+                {status_esc}
+            </span>
+        </div>
+        <p class="guidance-text" style="margin-bottom: 12px; font-weight: 600; color: {bs['text']};">
+            {note_esc}
+        </p>
+        {tsunami_html}
+        <div class="guidance-section">
+            <div class="guidance-section-title">Ringkasan Data Kejadian</div>
+            <p class="guidance-text">{summary_esc}</p>
+        </div>
+        <div class="guidance-section">
+            <div class="guidance-section-title">Apa Artinya bagi Warga Sekitar?</div>
+            <p class="guidance-text">{impact_esc}</p>
+        </div>
+        <div class="guidance-section">
+            <div class="guidance-section-title">Apa yang Harus Dilakukan?</div>
+            <ul class="guidance-list">{actions_html}</ul>
+        </div>
+        <div class="guidance-footer">{disclaimer_esc}</div>
+    </div>
+    """
+    st.markdown(card_html, unsafe_allow_html=True)
 
 # -------------------------------------------------------------
 # 4. KONEKSI & LOG SIMULASI MONGODB ATLAS (OPSIONAL)
@@ -657,6 +953,19 @@ with tab1:
                     c_zp1.markdown(f"• **Jumlah Kejadian:** {zp['jumlah']:,} gempa")
                     c_zp2.markdown(f"• **Kedalaman Median:** {zp['kedalaman_median']:.1f} km")
                     c_zp3.markdown(f"• **Frekuensi M≥5:** {zp['M5_per_tahun']:.1f} kejadian/thn")
+
+            # Kartu Kesimpulan & Panduan untuk Masyarakat Awam (reaktif terhadap hasil aktif)
+            guidance = build_public_guidance(
+                lat=sim_result["lat"],
+                lon=sim_result["lon"],
+                depth_km=sim_result["depth"],
+                kategori_prediksi=res["kategori_prediksi"],
+                near_city=near_city,
+                near_dist=near_dist,
+                zona=str(res["zona"]),
+                p_m5=float(res["P(M≥5,0)"]),
+            )
+            render_public_guidance_card(guidance)
         else:
             st.info(
                 "Pilih lokasi pada form input, preset BMKG, kota acuan, atau klik langsung pada peta, "
