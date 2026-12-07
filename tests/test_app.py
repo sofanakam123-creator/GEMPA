@@ -659,13 +659,17 @@ def test_batch_csv_error_semua_luar_domain_dan_kolom_wajib_hilang(monkeypatch):
 def test_logika_kartu_kesimpulan_masyarakat_awam():
     import app
 
-    # 1. RELATIF AMAN (< 4,0) - tidak boleh menulis "100% Aman"
+    # 1. RELATIF AMAN (< 4,0 dengan peluang M>=5 rendah) - tidak boleh menulis "100% Aman"
     g_aman = app.build_public_guidance(-6.20, 106.85, 10.0, "Kecil (<4,0)", "Jakarta", 5.0, "Z2 · Jawa", p_m5=0.05)
     assert g_aman["status"] == "RELATIF AMAN"
     assert g_aman["depth_category"] == "Dangkal (≤ 70 km)"
     assert "100% aman" not in g_aman["status_note"].lower()
     assert "100% aman" not in g_aman["impact_text"].lower()
     assert "BMKG" in g_aman["disclaimer_text"] and "BNPB" in g_aman["disclaimer_text"]
+
+    # 1b. Kecil (< 4,0) namun peluang M>=5 tinggi (>= 25%) -> WASPADA
+    g_kecil_elevated = app.build_public_guidance(2.24, 97.11, 29.0, "Kecil (<4,0)", "Sinabang", 85.0, p_m5=0.35)
+    assert g_kecil_elevated["status"] == "WASPADA"
 
     # 2. WASPADA (4,0 - 4,9) & kategori kedalaman menengah/dalam
     g_waspada_ringan = app.build_public_guidance(-7.80, 110.37, 25.0, "Ringan (4,0–4,9)", "Yogyakarta", 3.0)
@@ -675,11 +679,14 @@ def test_logika_kartu_kesimpulan_masyarakat_awam():
     assert g_waspada_dalam["status"] == "WASPADA"
     assert g_waspada_dalam["depth_category"] == "Dalam (> 300 km)"
 
-    # 3. RAWAN (5,0 - 5,9 pada kedalaman dangkal <= 70 km)
+    # 3. RAWAN (5,0 - 5,9 pada kedalaman dangkal <= 70 km) & dukungan fallback string angka
     g_rawan = app.build_public_guidance(-6.87, 107.02, 11.0, "Sedang (5,0–5,9)", "Cianjur", 12.0)
     assert g_rawan["status"] == "RAWAN"
     assert g_rawan["depth_category"] == "Dangkal (≤ 70 km)"
     assert any("Drop, Cover, Hold On" in a for a in g_rawan["actions"])
+
+    g_rawan_str = app.build_public_guidance(-6.87, 107.02, 11.0, "5.4", "Cianjur", 12.0)
+    assert g_rawan_str["status"] == "RAWAN"
 
     # 4. BAHAYA (>= 6,0 dangkal di laut/pesisir -> peringatan tsunami)
     g_bahaya = app.build_public_guidance(2.24, 97.11, 29.0, "Kuat (≥6,0)", "Sinabang / Simeulue, Aceh", 85.0, is_coastal_or_sea=True)
@@ -687,12 +694,17 @@ def test_logika_kartu_kesimpulan_masyarakat_awam():
     assert "tsunami" in g_bahaya["tsunami_warning"].lower()
     assert any("dataran tinggi" in a.lower() for a in g_bahaya["actions"])
 
-    # 5. Kategori kedalaman Menengah (71 - 300 km)
+    # 5. Kategori kedalaman Menengah (71 - 300 km) & HTML bebas indentasi blok kode Markdown (>=4 spasi)
     assert app.classify_depth_category(150.0) == "Menengah (71–300 km)"
+    html_out = app.format_public_guidance_html(g_bahaya)
+    for line in html_out.splitlines():
+        assert not line.startswith("    "), f"Baris HTML berindentasi >=4 spasi akan ter-render sebagai blok kode: {line!r}"
+    assert "\n" not in html_out
 
 
 def test_kartu_kesimpulan_reaktif_ui(monkeypatch):
     from streamlit.testing.v1 import AppTest
+    import app
     try:
         import streamlit_folium
         monkeypatch.setattr(streamlit_folium, "st_folium", lambda *args, **kwargs: {"last_clicked": None})
@@ -714,13 +726,31 @@ def test_kartu_kesimpulan_reaktif_ui(monkeypatch):
             break
     assert not at.exception
 
-    md_first = "\n".join(getattr(m, "value", "") for m in at.markdown)
-    assert "Kesimpulan & Panduan untuk Masyarakat Awam" in md_first
-    assert "Ringkasan Data Kejadian" in md_first
-    assert "Apa Artinya bagi Warga Sekitar?" in md_first
-    assert "Apa yang Harus Dilakukan?" in md_first
-    assert "BMKG dan BNPB" in md_first
-    assert "10.0 km" in md_first
+    card_mds = [getattr(m, "value", "") for m in at.markdown if '<div class="guidance-card">' in getattr(m, "value", "")]
+    assert len(card_mds) == 1, "Kartu guidance-card harus ter-render di markdown"
+    card_md = card_mds[0]
+    for line in card_md.splitlines():
+        assert not line.startswith("    "), f"Markdown kartu tidak boleh berindentasi >=4 spasi: {line!r}"
+    assert "Kesimpulan & Panduan untuk Masyarakat Awam" in card_md
+    assert "Ringkasan Data Kejadian" in card_md
+    assert "Apa Artinya bagi Warga Sekitar?" in card_md
+    assert "Apa yang Harus Dilakukan?" in card_md
+    assert "BMKG dan BNPB" in card_md
+    assert "10.0 km" in card_md
+
+    # Verifikasi status pada badge kartu sinkron dengan hasil prediksi aktif
+    sim_res = at.session_state["sim_result"]
+    expected_guidance = app.build_public_guidance(
+        lat=sim_res["lat"],
+        lon=sim_res["lon"],
+        depth_km=sim_res["depth"],
+        kategori_prediksi=sim_res["res"]["kategori_prediksi"],
+        near_city=sim_res["near_city"],
+        near_dist=sim_res["near_dist"],
+        zona=str(sim_res["res"]["zona"]),
+        p_m5=float(sim_res["res"]["P(M≥5,0)"]),
+    )
+    assert expected_guidance["status"] in card_md
 
     # Ubah lokasi ke Banda Aceh & kedalaman ke 150 km lalu jalankan analisis ulang -> kartu harus bereaksi
     at.selectbox(key="city_selector").select("Banda Aceh, Aceh").run()

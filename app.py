@@ -79,12 +79,17 @@ st.markdown("""
 
     .guidance-card {
         background: #FFFFFF;
-        border: 1px solid #E2E8F0;
+        color: #1E293B;
+        border: 1px solid #CBD5E1;
         border-radius: 14px;
         padding: 20px 22px;
-        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
         margin-top: 16px;
         margin-bottom: 12px;
+        width: 100%;
+        box-sizing: border-box;
+        overflow-wrap: break-word;
+        word-break: break-word;
     }
 
     .guidance-header {
@@ -99,10 +104,12 @@ st.markdown("""
     }
 
     .guidance-title {
-        margin: 0;
-        font-size: 16px;
-        font-weight: 800;
-        color: #0F172A;
+        margin: 0 !important;
+        padding: 0 !important;
+        font-size: 16px !important;
+        font-weight: 800 !important;
+        color: #0F172A !important;
+        line-height: 1.35 !important;
         letter-spacing: -0.2px;
     }
 
@@ -115,6 +122,7 @@ st.markdown("""
         font-weight: 800;
         letter-spacing: 0.4px;
         border: 1px solid transparent;
+        white-space: nowrap;
     }
 
     .guidance-section {
@@ -122,29 +130,30 @@ st.markdown("""
     }
 
     .guidance-section-title {
-        font-size: 13px;
+        font-size: 13.5px;
         font-weight: 700;
-        color: #0F172A;
+        color: #0F172A !important;
         margin-bottom: 4px;
     }
 
     .guidance-text {
-        margin: 0;
+        margin: 0 !important;
         font-size: 13.5px;
         line-height: 1.6;
-        color: #334155;
+        color: #1E293B !important;
     }
 
     .guidance-list {
-        margin: 4px 0 0 0;
-        padding-left: 18px;
+        margin: 4px 0 0 0 !important;
+        padding-left: 20px;
         font-size: 13.5px;
         line-height: 1.65;
-        color: #1E293B;
+        color: #1E293B !important;
     }
 
     .guidance-list li {
         margin-bottom: 4px;
+        color: #1E293B !important;
     }
 
     .guidance-tsunami {
@@ -154,7 +163,7 @@ st.markdown("""
         border-radius: 10px;
         background: #FEF2F2;
         border: 1px solid #FECACA;
-        color: #991B1B;
+        color: #991B1B !important;
         font-size: 13px;
         font-weight: 600;
         line-height: 1.5;
@@ -165,7 +174,7 @@ st.markdown("""
         padding-top: 10px;
         border-top: 1px dashed #CBD5E1;
         font-size: 12px;
-        color: #64748B;
+        color: #475569 !important;
         line-height: 1.5;
     }
     
@@ -379,22 +388,37 @@ def build_public_guidance(
             mag_tier = 3
         mag_desc = f"magnitudo M {m_val:.1f} ({kategori_prediksi})"
     else:
-        kat_str = str(kategori_prediksi)
-        if "Kecil" in kat_str or "<4" in kat_str or "< 4" in kat_str:
+        kat_str = str(kategori_prediksi).strip()
+        kat_norm = kat_str.lower()
+        if kat_str == su.MAG_LABELS[0] or "kecil" in kat_norm or "<4" in kat_norm or "< 4" in kat_norm:
             mag_tier = 0
-        elif "Kuat" in kat_str or "≥6" in kat_str or "≥ 6" in kat_str:
+        elif kat_str == su.MAG_LABELS[3] or "kuat" in kat_norm or "≥6" in kat_norm or "≥ 6" in kat_norm or ">=6" in kat_norm:
             mag_tier = 3
-        elif "Sedang" in kat_str or "5,0" in kat_str:
+        elif kat_str == su.MAG_LABELS[2] or "sedang" in kat_norm or "5,0" in kat_norm or "5.0" in kat_norm:
             mag_tier = 2
-        elif "Ringan" in kat_str or "4,0" in kat_str:
+        elif kat_str == su.MAG_LABELS[1] or "ringan" in kat_norm or "4,0" in kat_norm or "4.0" in kat_norm:
             mag_tier = 1
         else:
-            mag_tier = 0
+            parsed_m = su.to_float(kat_str)
+            if np.isfinite(parsed_m):
+                if parsed_m < 4.0:
+                    mag_tier = 0
+                elif parsed_m < 5.0:
+                    mag_tier = 1
+                elif parsed_m < 6.0:
+                    mag_tier = 2
+                else:
+                    mag_tier = 3
+            else:
+                mag_tier = 0
         mag_desc = f"kategori magnitudo paling umum {kat_str}"
 
-    # Penentuan 4 Tingkat Status Kesiapsiagaan
+    p_m5_val = float(p_m5) if p_m5 is not None and np.isfinite(float(p_m5)) else None
+    elevated_m5_risk = p_m5_val is not None and p_m5_val >= 0.25
+
+    # Penentuan 4 Tingkat Status Kesiapsiagaan (sinkron dengan kategori & peluang M>=5,0)
     tsunami_warning = ""
-    if mag_tier == 0:
+    if mag_tier == 0 and not elevated_m5_risk:
         status = "RELATIF AMAN"
         badge_style = {"text": "#065F46", "bg": "#ECFDF5", "border": "#10B981"}
         status_note = "Getaran mikro, sering tidak terasa dan tidak merusak bangunan."
@@ -407,23 +431,33 @@ def build_public_guidance(
             "Pastikan benda berat di rak tinggi atau lemari tertata rapi sebagai kebiasaan kesiapsiagaan rumah tangga.",
             "Tetap ikuti informasi dan pembaruan resmi dari BMKG."
         ]
-    elif mag_tier == 1 or (mag_tier == 2 and d > 70.0):
+    elif mag_tier == 1 or (mag_tier == 2 and d > 70.0) or (mag_tier == 0 and elevated_m5_risk):
         status = "WASPADA"
         badge_style = {"text": "#92400E", "bg": "#FFFBEB", "border": "#F59E0B"}
-        status_note = "Guncangan terasa nyata di dalam ruangan dan menggoyangkan benda tergantung, namun umumnya belum merusak bangunan permanen."
-        if d > 70.0:
-            depth_impact = (
-                "Karena pusat gempa berada cukup dalam di bawah permukaan bumi, energi getarannya lebih menyebar luas "
-                "sehingga terasa di area yang lebar tetapi tidak sekuat gempa dangkal pada kekuatan yang sama."
+        if mag_tier == 0 and elevated_m5_risk:
+            status_note = (
+                f"Gempa dominan tergolong kecil, namun peluang historis gempa merusak (M ≥ 5,0) di lokasi ini "
+                f"cukup signifikan ({p_m5_val:.1%})."
+            )
+            impact_text = (
+                "Sebagian besar kejadian historis di titik ini berupa getaran lemah, tetapi potensi gempa terasa hingga merusak ringan tetap ada. "
+                "Warga disarankan menjaga kerapian perabotan tinggi dan mengenali jalur evakuasi rumah."
             )
         else:
-            depth_impact = (
-                "Karena kedalaman gempa termasuk dangkal, getaran dapat terasa cukup jelas oleh warga di dalam rumah "
-                "dan membuat lampu gantung, jendela, atau barang ringan bergetar."
+            status_note = "Guncangan terasa nyata di dalam ruangan dan menggoyangkan benda tergantung, namun umumnya belum merusak bangunan permanen."
+            if d > 70.0:
+                depth_impact = (
+                    "Karena pusat gempa berada cukup dalam di bawah permukaan bumi, energi getarannya lebih menyebar luas "
+                    "sehingga terasa di area yang lebar tetapi tidak sekuat gempa dangkal pada kekuatan yang sama."
+                )
+            else:
+                depth_impact = (
+                    "Karena kedalaman gempa termasuk dangkal, getaran dapat terasa cukup jelas oleh warga di dalam rumah "
+                    "dan membuat lampu gantung, jendela, atau barang ringan bergetar."
+                )
+            impact_text = (
+                f"Warga di sekitar lokasi dapat merasakan guncangan nyata di dalam ruangan, namun umumnya belum merusak struktur bangunan permanen. {depth_impact}"
             )
-        impact_text = (
-            f"Warga di sekitar lokasi dapat merasakan guncangan nyata di dalam ruangan, namun umumnya belum merusak struktur bangunan permanen. {depth_impact}"
-        )
         actions = [
             "Tetap tenang dan hindari kepanikan atau berlari tergesa-gesa di tangga.",
             "Jauhi kaca jendela, cermin, lemari tinggi tanpa pengaman, atau benda gantung yang mudah jatuh.",
@@ -466,15 +500,15 @@ def build_public_guidance(
             "Jika berada di wilayah pesisir saat guncangan kuat/lama atau gempa laut dangkal, segera mengungsi ke dataran tinggi tanpa menunggu air laut surut, dan ikuti arahan resmi BMKG/BNPB."
         ]
 
-    if p_m5 is not None and float(p_m5) >= 0.20 and mag_tier < 2:
+    if p_m5_val is not None and p_m5_val >= 0.20 and mag_tier < 2 and not (mag_tier == 0 and elevated_m5_risk):
         impact_text += (
-            f" Catatan tambahan: wilayah ini tetap memiliki peluang historis sebesar {float(p_m5):.1%} "
+            f" Catatan tambahan: wilayah ini tetap memiliki peluang historis sebesar {p_m5_val:.1%} "
             "untuk mengalami gempa kategori merusak (M ≥ 5,0), sehingga standar bangunan tahan gempa tetap dianjurkan."
         )
 
     loc_label = f"sekitar {near_city} (±{float(near_dist):.1f} km)" if near_city else "lokasi simulasi"
     zona_part = f" dalam {zona}" if zona else ""
-    p_m5_part = f" dengan peluang historis M ≥ 5,0 sebesar {float(p_m5):.1%}" if p_m5 is not None else ""
+    p_m5_part = f" dengan peluang historis M ≥ 5,0 sebesar {p_m5_val:.1%}" if p_m5_val is not None else ""
     summary_text = (
         f"Analisis titik koordinat ({float(lat):.2f}°, {float(lon):.2f}°) di {loc_label}{zona_part} "
         f"menunjukkan pola historis {mag_desc}{p_m5_part}. "
@@ -499,8 +533,8 @@ def build_public_guidance(
     }
 
 
-def render_public_guidance_card(guidance: dict) -> None:
-    """Tampilkan kartu Kesimpulan & Panduan untuk Masyarakat Awam pada UI Streamlit."""
+def format_public_guidance_html(guidance: dict) -> str:
+    """Bangun HTML kartu panduan tanpa indentasi baris agar tidak dianggap blok kode Markdown."""
     bs = guidance["badge_style"]
     status_esc = html.escape(guidance["status"])
     note_esc = html.escape(guidance["status_note"])
@@ -514,34 +548,34 @@ def render_public_guidance_card(guidance: dict) -> None:
     )
     actions_html = "".join(f"<li>{html.escape(item)}</li>" for item in guidance["actions"])
 
-    card_html = f"""
-    <div class="guidance-card">
-        <div class="guidance-header">
-            <h4 class="guidance-title">Kesimpulan & Panduan untuk Masyarakat Awam</h4>
-            <span class="guidance-badge" style="color: {bs['text']}; background: {bs['bg']}; border-color: {bs['border']};">
-                {status_esc}
-            </span>
-        </div>
-        <p class="guidance-text" style="margin-bottom: 12px; font-weight: 600; color: {bs['text']};">
-            {note_esc}
-        </p>
-        {tsunami_html}
-        <div class="guidance-section">
-            <div class="guidance-section-title">Ringkasan Data Kejadian</div>
-            <p class="guidance-text">{summary_esc}</p>
-        </div>
-        <div class="guidance-section">
-            <div class="guidance-section-title">Apa Artinya bagi Warga Sekitar?</div>
-            <p class="guidance-text">{impact_esc}</p>
-        </div>
-        <div class="guidance-section">
-            <div class="guidance-section-title">Apa yang Harus Dilakukan?</div>
-            <ul class="guidance-list">{actions_html}</ul>
-        </div>
-        <div class="guidance-footer">{disclaimer_esc}</div>
-    </div>
-    """
-    st.markdown(card_html, unsafe_allow_html=True)
+    return "".join([
+        '<div class="guidance-card">',
+        '<div class="guidance-header">',
+        '<h4 class="guidance-title">Kesimpulan & Panduan untuk Masyarakat Awam</h4>',
+        f'<span class="guidance-badge" style="color: {bs["text"]}; background: {bs["bg"]}; border-color: {bs["border"]};">{status_esc}</span>',
+        '</div>',
+        f'<p class="guidance-text" style="margin-bottom: 12px !important; font-weight: 600; color: {bs["text"]} !important;">{note_esc}</p>',
+        tsunami_html,
+        '<div class="guidance-section">',
+        '<div class="guidance-section-title">Ringkasan Data Kejadian</div>',
+        f'<p class="guidance-text">{summary_esc}</p>',
+        '</div>',
+        '<div class="guidance-section">',
+        '<div class="guidance-section-title">Apa Artinya bagi Warga Sekitar?</div>',
+        f'<p class="guidance-text">{impact_esc}</p>',
+        '</div>',
+        '<div class="guidance-section">',
+        '<div class="guidance-section-title">Apa yang Harus Dilakukan?</div>',
+        f'<ul class="guidance-list">{actions_html}</ul>',
+        '</div>',
+        f'<div class="guidance-footer">{disclaimer_esc}</div>',
+        '</div>',
+    ])
+
+
+def render_public_guidance_card(guidance: dict) -> None:
+    """Tampilkan kartu Kesimpulan & Panduan untuk Masyarakat Awam pada UI Streamlit."""
+    st.markdown(format_public_guidance_html(guidance), unsafe_allow_html=True)
 
 # -------------------------------------------------------------
 # 4. KONEKSI & LOG SIMULASI MONGODB ATLAS (OPSIONAL)
